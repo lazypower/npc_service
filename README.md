@@ -40,6 +40,34 @@ go build -o asterine-router cmd/asterine-router/main.go
 
 The server will start on port 8080 (configurable in `router.yaml`).
 
+### Using Just (Recommended)
+
+The project includes a Justfile with common workflows:
+
+```bash
+# See all available commands
+just --list
+
+# Build and run
+just build
+just run
+
+# Run tests
+just test
+
+# Format and check code
+just check
+
+# Test HTTP endpoint
+just test-http "What ales do you serve?"
+
+# Create a new NPC
+just new-npc "thorin"
+
+# Show project stats
+just stats
+```
+
 ## Configuration
 
 Edit `router.yaml` to configure:
