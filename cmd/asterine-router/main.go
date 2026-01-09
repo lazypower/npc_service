@@ -66,9 +66,25 @@ func main() {
 		TTS:   ttsStreamer,
 	}
 
+	// Setup HTTP fallback handler
+	audioDir := "audio"
+	serverURL := fmt.Sprintf("http://localhost:%d", cfg.Server.Port)
+	httpHandler := &transport.HTTPHandler{
+		Store:     store,
+		Reg:       reg,
+		Brain:     brainInstance,
+		TTS:       ttsStreamer,
+		AudioDir:  audioDir,
+		ServerURL: serverURL,
+	}
+
 	// Setup HTTP server
 	mux := http.NewServeMux()
 	mux.Handle("/ws/v1", wsHandler)
+	mux.Handle("/v1/interact", httpHandler)
+
+	// Serve audio files
+	mux.Handle("/audio/", http.StripPrefix("/audio/", http.FileServer(http.Dir(audioDir))))
 
 	// Add a simple health check endpoint
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -86,6 +102,8 @@ func main() {
 
 	log.Printf("Listening on %s", addr)
 	log.Printf("WebSocket endpoint: ws://localhost%s/ws/v1", addr)
+	log.Printf("HTTP endpoint: http://localhost%s/v1/interact", addr)
+	log.Printf("Audio files: http://localhost%s/audio/", addr)
 	log.Printf("Health check: http://localhost%s/health", addr)
 
 	if err := server.ListenAndServe(); err != nil {
