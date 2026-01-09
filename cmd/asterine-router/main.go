@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"npc_service/internal/brain"
 	"npc_service/internal/config"
 	"npc_service/internal/contextstore"
 	"npc_service/internal/registry"
@@ -46,10 +47,16 @@ func main() {
 	log.Printf("Context sweeper started (idle: %v, interval: %v, max: %d)",
 		idleTimeout, cleanupInterval, cfg.Context.MaxSessions)
 
+	// Initialize brain (LLM)
+	brainInstance := brain.New(cfg.LLM)
+	log.Printf("Brain initialized (endpoint: %s, model: %s, timeout: %dms)",
+		cfg.LLM.Endpoint, cfg.LLM.Model, cfg.LLM.TimeoutMs)
+
 	// Setup WebSocket handler
 	wsHandler := &transport.WSHandler{
 		Store: store,
 		Reg:   reg,
+		Brain: brainInstance,
 	}
 
 	// Setup HTTP server

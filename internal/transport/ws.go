@@ -9,6 +9,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"npc_service/internal/brain"
 	"npc_service/internal/contextstore"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
@@ -18,6 +19,7 @@ import (
 type WSHandler struct {
 	Store contextstore.Store
 	Reg   registry.Registry
+	Brain brain.Brain
 }
 
 type interactRequest struct {
@@ -93,33 +95,37 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Text: req.Message,
 	})
 
-	// For now, echo back a simple response
-	// In Commit 4, we'll replace this with actual LLM generation
-	response := h.generateEchoResponse(persona, req.Message)
+	// Generate LLM response with streaming
+	ctx := r.Context()
+	var fullResponse string
+	var generationErr error
 
-	// Send text frame
-	if err := conn.WriteJSON(textFrame{
-		Type:  "interact.text",
-		Delta: response,
-	}); err != nil {
-		log.Printf("Failed to send text frame: %v", err)
-		return
-	}
+	generationErr = h.Brain.Generate(ctx, persona, ctxObj, req.Message, func(delta string) error {
+		// Send text frame
+		if err := conn.WriteJSON(textFrame{
+			Type:  "interact.text",
+			Delta: delta,
+		}); err != nil {
+			return err
+		}
 
-	// Append NPC turn
-	ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-		Role: "npc",
-		Text: response,
+		// Accumulate full response
+		fullResponse += delta
+		return nil
 	})
 
-	// Save updated context
-	h.Store.Put(req.SessionID, req.NPC, ctxObj)
+	// Only save context if LLM generation succeeded
+	// Per spec: LLM timeout should NOT save to context
+	if generationErr == nil && fullResponse != "" {
+		ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
+			Role: "npc",
+			Text: fullResponse,
+		})
+		h.Store.Put(req.SessionID, req.NPC, ctxObj)
+	} else if generationErr != nil {
+		log.Printf("LLM generation error: %v", generationErr)
+	}
 
 	// Send done frame
 	_ = conn.WriteJSON(textFrame{Type: "interact.done"})
-}
-
-// generateEchoResponse creates a placeholder response until LLM integration
-func (h *WSHandler) generateEchoResponse(persona registry.Persona, message string) string {
-	return persona.Name + " acknowledges: \"" + message + "\""
 }
