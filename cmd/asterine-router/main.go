@@ -1,0 +1,80 @@
+// cmd/asterine-router/main.go
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+	"time"
+
+	"npc_service/internal/config"
+	"npc_service/internal/contextstore"
+	"npc_service/internal/registry"
+	"npc_service/internal/transport"
+)
+
+func main() {
+	log.Println("Starting Asterine Router...")
+
+	// Load configuration
+	cfg, err := config.LoadDefault()
+	if err != nil {
+		log.Fatalf("Failed to load config: %v", err)
+	}
+
+	// Initialize NPC registry
+	reg, err := registry.NewFileRegistry("data/npcs")
+	if err != nil {
+		log.Fatalf("Failed to initialize registry: %v", err)
+	}
+	personas := reg.List()
+	log.Printf("Loaded %d NPC personas:", len(personas))
+	for _, p := range personas {
+		log.Printf("  - %s (%s)", p.Name, p.ID)
+	}
+
+	// Initialize context store
+	store := contextstore.NewInMemoryStore()
+
+	// Start background sweeper
+	stopCh := make(chan struct{})
+	defer close(stopCh)
+
+	idleTimeout := time.Duration(cfg.Context.IdleTimeoutSec) * time.Second
+	cleanupInterval := time.Duration(cfg.Context.CleanupIntervalSec) * time.Second
+	store.StartSweeper(idleTimeout, cleanupInterval, cfg.Context.MaxSessions, stopCh)
+	log.Printf("Context sweeper started (idle: %v, interval: %v, max: %d)",
+		idleTimeout, cleanupInterval, cfg.Context.MaxSessions)
+
+	// Setup WebSocket handler
+	wsHandler := &transport.WSHandler{
+		Store: store,
+		Reg:   reg,
+	}
+
+	// Setup HTTP server
+	mux := http.NewServeMux()
+	mux.Handle("/ws/v1", wsHandler)
+
+	// Add a simple health check endpoint
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprintf(w, "OK - %d sessions active\n", store.Size())
+	})
+
+	addr := fmt.Sprintf(":%d", cfg.Server.Port)
+	server := &http.Server{
+		Addr:         addr,
+		Handler:      mux,
+		ReadTimeout:  time.Duration(cfg.Server.ReadTimeoutMs) * time.Millisecond,
+		WriteTimeout: time.Duration(cfg.Server.WriteTimeoutMs) * time.Millisecond,
+	}
+
+	log.Printf("Listening on %s", addr)
+	log.Printf("WebSocket endpoint: ws://localhost%s/ws/v1", addr)
+	log.Printf("Health check: http://localhost%s/health", addr)
+
+	if err := server.ListenAndServe(); err != nil {
+		log.Fatalf("Server failed: %v", err)
+	}
+}
