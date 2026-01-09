@@ -13,6 +13,7 @@ import (
 	"npc_service/internal/contextstore"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
+	"npc_service/internal/tts"
 )
 
 // WSHandler handles WebSocket connections for NPC interactions
@@ -20,6 +21,7 @@ type WSHandler struct {
 	Store contextstore.Store
 	Reg   registry.Registry
 	Brain brain.Brain
+	TTS   tts.Streamer
 }
 
 type interactRequest struct {
@@ -101,7 +103,7 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var generationErr error
 
 	generationErr = h.Brain.Generate(ctx, persona, ctxObj, req.Message, func(delta string) error {
-		// Send text frame
+		// 1. Send text frame
 		if err := conn.WriteJSON(textFrame{
 			Type:  "interact.text",
 			Delta: delta,
@@ -109,7 +111,15 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		// Accumulate full response
+		// 2. Stream audio chunks if requested
+		if req.StreamAudio {
+			_ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
+				// Send binary frame
+				return conn.WriteMessage(websocket.BinaryMessage, audioChunk)
+			})
+		}
+
+		// 3. Accumulate full response
 		fullResponse += delta
 		return nil
 	})

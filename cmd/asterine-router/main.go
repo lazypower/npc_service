@@ -12,6 +12,7 @@ import (
 	"npc_service/internal/contextstore"
 	"npc_service/internal/registry"
 	"npc_service/internal/transport"
+	"npc_service/internal/tts"
 )
 
 func main() {
@@ -52,11 +53,17 @@ func main() {
 	log.Printf("Brain initialized (endpoint: %s, model: %s, timeout: %dms)",
 		cfg.LLM.Endpoint, cfg.LLM.Model, cfg.LLM.TimeoutMs)
 
+	// Initialize TTS
+	ttsStreamer := tts.New(cfg.TTS)
+	log.Printf("TTS initialized (enabled: %v, endpoint: %s, format: %s)",
+		cfg.TTS.Enabled, cfg.TTS.Endpoint, cfg.TTS.Format)
+
 	// Setup WebSocket handler
 	wsHandler := &transport.WSHandler{
 		Store: store,
 		Reg:   reg,
 		Brain: brainInstance,
+		TTS:   ttsStreamer,
 	}
 
 	// Setup HTTP server
