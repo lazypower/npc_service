@@ -1,0 +1,73 @@
+// internal/config/config.go
+package config
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/viper"
+)
+
+type ServerConfig struct {
+	Port           int `mapstructure:"port"`
+	ReadTimeoutMs  int `mapstructure:"read_timeout_ms"`
+	WriteTimeoutMs int `mapstructure:"write_timeout_ms"`
+}
+
+type LLMConfig struct {
+	Endpoint         string `mapstructure:"endpoint"`
+	Model            string `mapstructure:"model"`
+	TimeoutMs        int    `mapstructure:"timeout_ms"`
+	MaxPersonaTokens int    `mapstructure:"max_persona_tokens"`
+	MaxContextTokens int    `mapstructure:"max_context_tokens"`
+	SystemPrompt     string `mapstructure:"system_prompt"`
+}
+
+type TTSConfig struct {
+	Enabled   bool   `mapstructure:"enabled"`
+	Endpoint  string `mapstructure:"endpoint"`
+	TimeoutMs int    `mapstructure:"timeout_ms"`
+	Format    string `mapstructure:"format"`
+	ChunkSize int    `mapstructure:"chunk_size"`
+}
+
+type ContextConfig struct {
+	IdleTimeoutSec     int `mapstructure:"idle_timeout_s"`
+	CleanupIntervalSec int `mapstructure:"cleanup_interval_s"`
+	MaxSessions        int `mapstructure:"max_sessions"`
+}
+
+type Config struct {
+	Server  ServerConfig  `mapstructure:"server"`
+	LLM     LLMConfig     `mapstructure:"llm"`
+	TTS     TTSConfig     `mapstructure:"tts"`
+	Context ContextConfig `mapstructure:"context"`
+}
+
+// Load reads the configuration from router.yaml
+func Load(configPath string) (*Config, error) {
+	v := viper.New()
+	v.SetConfigFile(configPath)
+	v.SetConfigType("yaml")
+
+	if err := v.ReadInConfig(); err != nil {
+		return nil, fmt.Errorf("failed to read config: %w", err)
+	}
+
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
+
+	return &cfg, nil
+}
+
+// LoadDefault loads router.yaml from the current directory
+func LoadDefault() (*Config, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get working directory: %w", err)
+	}
+
+	return Load(wd + "/router.yaml")
+}
