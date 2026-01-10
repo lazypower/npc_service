@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 
+	"npc_service/internal/router"
+
 	"github.com/spf13/viper"
 )
 
@@ -37,11 +39,26 @@ type ContextConfig struct {
 	MaxSessions        int `mapstructure:"max_sessions"`
 }
 
+type ModelConfig struct {
+	Enabled          bool   `mapstructure:"enabled"`
+	Endpoint         string `mapstructure:"endpoint"`
+	TimeoutMs        int    `mapstructure:"timeout_ms"`
+	MaxPersonaTokens int    `mapstructure:"max_persona_tokens"`
+	MaxContextTokens int    `mapstructure:"max_context_tokens"`
+	FallbackTo       string `mapstructure:"fallback_to"`
+}
+
+type RoutingConfig struct {
+	DefaultModel string                 `mapstructure:"default_model"`
+	Models       map[string]ModelConfig `mapstructure:"models"`
+}
+
 type Config struct {
 	Server  ServerConfig  `mapstructure:"server"`
 	LLM     LLMConfig     `mapstructure:"llm"`
 	TTS     TTSConfig     `mapstructure:"tts"`
 	Context ContextConfig `mapstructure:"context"`
+	Routing RoutingConfig `mapstructure:"routing"`
 }
 
 // Load reads the configuration from router.yaml
@@ -70,4 +87,24 @@ func LoadDefault() (*Config, error) {
 	}
 
 	return Load(wd + "/router.yaml")
+}
+
+// ToRouterConfig converts the RoutingConfig to router.Config.
+func (r *RoutingConfig) ToRouterConfig() router.Config {
+	models := make(map[string]router.ModelConfig)
+	for modelID, modelCfg := range r.Models {
+		models[modelID] = router.ModelConfig{
+			Enabled:          modelCfg.Enabled,
+			Endpoint:         modelCfg.Endpoint,
+			TimeoutMs:        modelCfg.TimeoutMs,
+			MaxPersonaTokens: modelCfg.MaxPersonaTokens,
+			MaxContextTokens: modelCfg.MaxContextTokens,
+			FallbackTo:       modelCfg.FallbackTo,
+		}
+	}
+
+	return router.Config{
+		DefaultModel: r.DefaultModel,
+		Models:       models,
+	}
 }

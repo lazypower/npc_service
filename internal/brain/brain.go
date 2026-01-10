@@ -31,6 +31,13 @@ type Brain interface {
 	) error
 }
 
+// PromptSegment represents a single structured piece of the prompt.
+// Segments are built independently and flattened to chatMessage only at the final step.
+type PromptSegment struct {
+	Role string // "system", "user", or "assistant"
+	Text string // The content of this segment
+}
+
 type llmBrain struct {
 	cfg    config.LLMConfig
 	client *http.Client
@@ -77,8 +84,11 @@ func (b *llmBrain) Generate(
 	ctx, cancel := context.WithTimeout(parent, time.Duration(b.cfg.TimeoutMs)*time.Millisecond)
 	defer cancel()
 
-	// Build the prompt messages
-	messages := b.buildPrompt(persona, session, userMessage)
+	// Build structured prompt segments
+	segments := b.buildPromptSegments(persona, session, userMessage)
+
+	// Flatten to chatMessage at final step
+	messages := flattenSegments(segments)
 
 	// Prepare the request
 	reqBody := chatRequest{
@@ -114,27 +124,29 @@ func (b *llmBrain) Generate(
 	return b.streamResponse(resp.Body, cb)
 }
 
-// buildPrompt assembles messages in the correct order: SYSTEM → PERSONA → CONTEXT → USER
-func (b *llmBrain) buildPrompt(
+// buildPromptSegments assembles structured segments in the correct order:
+// SYSTEM → PERSONA → CONTEXT → USER
+// Segments are kept structured until the final flattening step.
+func (b *llmBrain) buildPromptSegments(
 	persona registry.Persona,
 	session npc.SessionContext,
 	userMessage string,
-) []chatMessage {
-	messages := make([]chatMessage, 0)
+) []PromptSegment {
+	segments := make([]PromptSegment, 0)
 
 	// 1. SYSTEM prompt
 	if b.cfg.SystemPrompt != "" {
-		messages = append(messages, chatMessage{
-			Role:    "system",
-			Content: b.cfg.SystemPrompt,
+		segments = append(segments, PromptSegment{
+			Role: "system",
+			Text: b.cfg.SystemPrompt,
 		})
 	}
 
 	// 2. PERSONA (as system message)
 	if persona.Body != "" {
-		messages = append(messages, chatMessage{
-			Role:    "system",
-			Content: persona.Body,
+		segments = append(segments, PromptSegment{
+			Role: "system",
+			Text: persona.Body,
 		})
 	}
 
@@ -145,24 +157,56 @@ func (b *llmBrain) buildPrompt(
 		if turn.Role == "npc" {
 			role = "assistant"
 		}
-		messages = append(messages, chatMessage{
-			Role:    role,
-			Content: turn.Text,
+		segments = append(segments, PromptSegment{
+			Role: role,
+			Text: turn.Text,
 		})
 	}
 
 	// 4. USER message (current)
-	messages = append(messages, chatMessage{
-		Role:    "user",
-		Content: userMessage,
+	segments = append(segments, PromptSegment{
+		Role: "user",
+		Text: userMessage,
 	})
 
+	return segments
+}
+
+// flattenSegments converts structured PromptSegments to chatMessages.
+// This is the single point where we go from structured to stringly-typed.
+func flattenSegments(segments []PromptSegment) []chatMessage {
+	messages := make([]chatMessage, len(segments))
+	for i, seg := range segments {
+		messages[i] = chatMessage{
+			Role:    seg.Role,
+			Content: seg.Text,
+		}
+	}
 	return messages
 }
 
-// truncateTurns drops oldest turns until we're under the token budget
-// Simplified token estimation: ~4 characters per token
+// buildPrompt is kept for backward compatibility with tests.
+// It wraps the new structured approach.
+func (b *llmBrain) buildPrompt(
+	persona registry.Persona,
+	session npc.SessionContext,
+	userMessage string,
+) []chatMessage {
+	segments := b.buildPromptSegments(persona, session, userMessage)
+	return flattenSegments(segments)
+}
+
+// truncateTurns drops oldest turns until we're under the token budget.
+//
+// STUB: This is a simplified placeholder implementation.
+// Token estimation uses a rough heuristic (~4 characters per token) instead of
+// proper tokenization. Future improvements should:
+//   - Use model-specific tokenizers (e.g., tiktoken for OpenAI models)
+//   - Account for role/formatting overhead in token counts
+//   - Consider per-segment token limits (system, persona, context separately)
+//   - Provide configurable truncation strategies (oldest-first, sliding window, etc.)
 func (b *llmBrain) truncateTurns(turns []npc.Turn) []npc.Turn {
+	// STUB: Simplified token estimation
 	const charsPerToken = 4
 	maxChars := b.cfg.MaxContextTokens * charsPerToken
 
@@ -177,6 +221,7 @@ func (b *llmBrain) truncateTurns(turns []npc.Turn) []npc.Turn {
 		return turns
 	}
 
+	// STUB: Simple oldest-first truncation
 	// Drop oldest turns until we fit
 	result := make([]npc.Turn, 0, len(turns))
 	currentChars := 0

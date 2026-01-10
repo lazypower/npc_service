@@ -24,3 +24,14 @@ context:
   idle_timeout_s: 120
   cleanup_interval_s: 30
   max_sessions: 512
+
+routing:
+  default_model: "qwen2.5:3b"
+  models:
+    "qwen2.5:3b":
+      enabled: true
+      endpoint: "http://localhost:11434/v1"
+      timeout_ms: 8000
+      max_persona_tokens: 2048
+      max_context_tokens: 1024
+      fallback_to: ""

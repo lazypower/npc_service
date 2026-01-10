@@ -179,9 +179,9 @@ func TestTruncateTurns_UnderBudget(t *testing.T) {
 	brain := New(cfg).(*llmBrain)
 
 	turns := []npc.Turn{
-		{Role: "user", Text: "Short"},    // 5 chars
-		{Role: "npc", Text: "Response"},  // 8 chars
-		{Role: "user", Text: "Another"},  // 7 chars
+		{Role: "user", Text: "Short"},   // 5 chars
+		{Role: "npc", Text: "Response"}, // 8 chars
+		{Role: "user", Text: "Another"}, // 7 chars
 	}
 
 	result := brain.truncateTurns(turns)
@@ -202,9 +202,9 @@ func TestTruncateTurns_OverBudget(t *testing.T) {
 	brain := New(cfg).(*llmBrain)
 
 	turns := []npc.Turn{
-		{Role: "user", Text: "First message with 30 chars"},   // 30 chars - should be dropped
-		{Role: "npc", Text: "Second message"},                 // 14 chars - should be kept
-		{Role: "user", Text: "Third message is 25char"},       // 25 chars - should be kept
+		{Role: "user", Text: "First message with 30 chars"}, // 30 chars - should be dropped
+		{Role: "npc", Text: "Second message"},               // 14 chars - should be kept
+		{Role: "user", Text: "Third message is 25char"},     // 25 chars - should be kept
 	}
 
 	result := brain.truncateTurns(turns)

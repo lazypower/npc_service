@@ -2,7 +2,9 @@
 package transport
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -33,7 +35,7 @@ type interactRequest struct {
 }
 
 type textFrame struct {
-	Type  string `json:"type"`  // "interact.text" | "interact.done" | "error"
+	Type  string `json:"type"` // "interact.text" | "interact.done" | "error"
 	Delta string `json:"delta,omitempty"`
 	Code  string `json:"code,omitempty"`
 	Msg   string `json:"message,omitempty"`
@@ -43,8 +45,36 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-// ServeHTTP handles WebSocket upgrade and message processing
+// Validation errors
+var (
+	ErrInvalidRequestType = errors.New("request type must be 'interact.request'")
+	ErrMissingNPCField    = errors.New("missing 'npc' field")
+	ErrMissingSessionID   = errors.New("missing 'session_id' field")
+	ErrMissingMessage     = errors.New("missing 'message' field")
+)
+
+// ValidateInteractRequest validates the interact request payload.
+// Returns a structured error suitable for client consumption.
+func ValidateInteractRequest(req *interactRequest) error {
+	if req.Type != "interact.request" {
+		return ErrInvalidRequestType
+	}
+	if req.NPC == "" {
+		return ErrMissingNPCField
+	}
+	if req.SessionID == "" {
+		return ErrMissingSessionID
+	}
+	if req.Message == "" {
+		return ErrMissingMessage
+	}
+	return nil
+}
+
+// ServeHTTP handles WebSocket upgrade and message processing.
+// Responsibilities: decode → validate → orchestrate → stream
 func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// 1. DECODE: Upgrade to WebSocket
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("WebSocket upgrade failed: %v", err)
@@ -52,80 +82,35 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
-	// Read the interact.request message
-	var req interactRequest
-	_, data, err := conn.ReadMessage()
+	// TODO: Add connection lifecycle management (ping/pong, read deadline, graceful shutdown)
+
+	// 2. DECODE: Read and unmarshal request
+	req, err := h.decodeRequest(conn)
 	if err != nil {
-		log.Printf("Failed to read message: %v", err)
+		h.sendError(conn, "BAD_REQUEST", "invalid interact.request")
 		return
 	}
 
-	if err := json.Unmarshal(data, &req); err != nil || req.Type != "interact.request" {
-		_ = conn.WriteJSON(textFrame{
-			Type: "error",
-			Code: "BAD_REQUEST",
-			Msg:  "invalid interact.request",
-		})
+	// 3. VALIDATE: Check request fields and NPC existence
+	if err := ValidateInteractRequest(&req); err != nil {
+		h.sendError(conn, "BAD_REQUEST", err.Error())
 		return
 	}
 
-	// Validate NPC exists
 	persona, ok := h.Reg.Get(req.NPC)
 	if !ok {
-		_ = conn.WriteJSON(textFrame{
-			Type: "error",
-			Code: "NPC_NOT_FOUND",
-			Msg:  "Unknown entity in this realm.",
-		})
+		h.sendError(conn, "NPC_NOT_FOUND", "Unknown entity in this realm.")
 		return
 	}
 
-	// Fetch or create session context
-	ctxObj, ok := h.Store.Get(req.SessionID, req.NPC)
-	if !ok {
-		ctxObj = npc.SessionContext{
-			NPCID:       req.NPC,
-			LastSeen:    time.Now(),
-			RecentTurns: nil,
-		}
-	}
-	h.Store.Touch(req.SessionID, req.NPC)
+	// 4. ORCHESTRATE: Prepare session context
+	ctxObj := h.prepareSessionContext(req.SessionID, req.NPC, req.Message)
 
-	// Append user turn
-	ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-		Role: "user",
-		Text: req.Message,
-	})
-
-	// Generate LLM response with streaming
+	// 5. STREAM: Generate and stream response
 	ctx := r.Context()
-	var fullResponse string
-	var generationErr error
+	fullResponse, generationErr := h.streamResponse(ctx, conn, req, persona, ctxObj)
 
-	generationErr = h.Brain.Generate(ctx, persona, ctxObj, req.Message, func(delta string) error {
-		// 1. Send text frame
-		if err := conn.WriteJSON(textFrame{
-			Type:  "interact.text",
-			Delta: delta,
-		}); err != nil {
-			return err
-		}
-
-		// 2. Stream audio chunks if requested
-		if req.StreamAudio {
-			_ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
-				// Send binary frame
-				return conn.WriteMessage(websocket.BinaryMessage, audioChunk)
-			})
-		}
-
-		// 3. Accumulate full response
-		fullResponse += delta
-		return nil
-	})
-
-	// Only save context if LLM generation succeeded
-	// Per spec: LLM timeout should NOT save to context
+	// 6. ORCHESTRATE: Save successful responses to context
 	if generationErr == nil && fullResponse != "" {
 		ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
 			Role: "npc",
@@ -136,6 +121,91 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Printf("LLM generation error: %v", generationErr)
 	}
 
-	// Send done frame
+	// 7. STREAM: Send completion frame
 	_ = conn.WriteJSON(textFrame{Type: "interact.done"})
+}
+
+// decodeRequest reads and unmarshals the interact.request from the WebSocket.
+func (h *WSHandler) decodeRequest(conn *websocket.Conn) (interactRequest, error) {
+	var req interactRequest
+	_, data, err := conn.ReadMessage()
+	if err != nil {
+		return req, err
+	}
+	if err := json.Unmarshal(data, &req); err != nil {
+		return req, err
+	}
+	return req, nil
+}
+
+// prepareSessionContext fetches or creates a session and appends the user turn.
+func (h *WSHandler) prepareSessionContext(sessionID, npcID, userMessage string) npc.SessionContext {
+	ctxObj, ok := h.Store.Get(sessionID, npcID)
+	if !ok {
+		ctxObj = npc.SessionContext{
+			NPCID:       npcID,
+			LastSeen:    time.Now(),
+			RecentTurns: nil,
+		}
+	}
+	h.Store.Touch(sessionID, npcID)
+
+	ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
+		Role: "user",
+		Text: userMessage,
+	})
+
+	return ctxObj
+}
+
+// streamResponse generates the LLM response and streams text/audio frames.
+// Returns the full response text and any generation error.
+func (h *WSHandler) streamResponse(
+	ctx context.Context,
+	conn *websocket.Conn,
+	req interactRequest,
+	persona registry.Persona,
+	ctxObj npc.SessionContext,
+) (string, error) {
+	var fullResponse string
+
+	err := h.Brain.Generate(ctx, persona, ctxObj, req.Message, func(delta string) error {
+		// 1. Send text delta
+		if err := conn.WriteJSON(textFrame{
+			Type:  "interact.text",
+			Delta: delta,
+		}); err != nil {
+			// TODO: Distinguish between client disconnect vs server error
+			return err
+		}
+
+		// 2. Stream audio chunks if requested
+		if req.StreamAudio {
+			// TODO: Handle TTS errors more gracefully (partial audio on failure)
+			_ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
+				if err := conn.WriteMessage(websocket.BinaryMessage, audioChunk); err != nil {
+					// TODO: Should TTS errors stop text streaming?
+					return err
+				}
+				return nil
+			})
+		}
+
+		// 3. Accumulate full response
+		fullResponse += delta
+
+		// TODO: Check ctx.Done() here to stop streaming early on cancellation
+		return nil
+	})
+
+	return fullResponse, err
+}
+
+// sendError writes an error frame to the WebSocket connection.
+func (h *WSHandler) sendError(conn *websocket.Conn, code, message string) {
+	_ = conn.WriteJSON(textFrame{
+		Type: "error",
+		Code: code,
+		Msg:  message,
+	})
 }
