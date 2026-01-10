@@ -285,21 +285,64 @@ And you now have the exact blueprint for it.
 **Depends On:** Phase 6 (Ollama Client + Queue) ✅  
 **Estimated Effort:** Medium-Large (3-5 days)
 
+### 🔒 Critical Safety Requirements
+
+**Risk Patch #1 — SessionContext Race Conditions:**  
+SessionContext mutations must be safe in concurrent environments. The shaping process, executor writes, and cleanup goroutines may all access the same session. To address this, all mutations to SessionContext (adding turns, updating summary, updating metadata fields) are protected by an embedded `sync.Mutex`. This prevents race conditions during shaping and turn addition.
+
+**Implementation:**
+- Embed `sync.Mutex` inside SessionContext
+- Wrap all mutations behind the lock (AddTurn, UpdateSummary, etc.)
+- Use `sync.RWMutex.RLock()` for read-only operations (GetRawTail, GetOlderTurns)
+- Document that SessionContext is not thread-safe without acquiring its mutex
+
+**Risk Patch #2 — SummaryHistory Unbounded Growth:**  
+Implement safeguards to prevent `SummaryHistory` from growing indefinitely across many compaction cycles. After each new summary is generated, truncate `SummaryHistory` to stay under `config.SummaryTargetTokens * 2` (a soft limit). Implement token estimation on the summary itself to avoid runaway growth.
+
+**Implementation:**
+- After each summary generation, estimate summary tokens
+- If summary exceeds `SummaryTargetTokens * 2`, truncate to most recent portion
+- Alternatively, regenerate a shorter summary using the summarizer stub
+- Log when truncation occurs for observability
+
+**Integration Note:**  
+When implementing summary truncation and session locking, ensure that the truncation operation is performed inside the session mutex (via `UpdateSummary()`) to prevent inconsistent state between `SummaryHistory` and `DroppedTurns`. This ensures atomicity of summary updates and metadata consistency.
+
 ### Step 1: Update Data Models ⏳
 **Files:** `/internal/npc/context.go`
 
 - [ ] Add `SummaryHistory string` field to `SessionContext`
 - [ ] Add `SummaryTokens int` field to `SessionContext`
 - [ ] Add `DroppedTurns int` field to `SessionContext`
+- [ ] Add `LastCompactionTime time.Time` field to `SessionContext`
+- [ ] Add `TotalCompactions int` field to `SessionContext`
 - [ ] Add `Tokens int` field to `Turn` struct
 - [ ] Verify `Turn` struct has `Role` and `Content` fields
+- [ ] **Add `mu sync.Mutex` field to `SessionContext` for concurrency safety**
 - [ ] Add method: `SessionContext.AddTurn(role, content string, tokens int)`
+  - [ ] **Acquire `mu` lock before mutating Turns slice**
+  - [ ] **Release lock with `defer mu.Unlock()`**
 - [ ] Add method: `SessionContext.NeedsCompaction(maxTokens int) bool`
+  - [ ] **Acquire `mu.RLock()` for read-only access**
+  - [ ] **Release with `defer mu.RUnlock()`**
 - [ ] Add method: `SessionContext.GetOlderTurns(keepN int) []Turn`
+  - [ ] **Acquire `mu.RLock()` for read-only access**
+  - [ ] **Return copy of slice to prevent external mutations**
 - [ ] Add method: `SessionContext.GetRawTail(keepN int) []Turn`
+  - [ ] **Acquire `mu.RLock()` for read-only access**
+  - [ ] **Return copy of slice to prevent external mutations**
+- [ ] Add method: `SessionContext.UpdateSummary(summary string, tokens, dropped int)`
+  - [ ] **Acquire `mu` lock before mutating SummaryHistory, SummaryTokens, DroppedTurns**
+  - [ ] **Update LastCompactionTime to time.Now()**
+  - [ ] **Increment TotalCompactions**
 - [ ] Update existing tests in `/internal/npc/context_test.go`
+- [ ] Add concurrency test: verify no race conditions with `go test -race`
+- [ ] **Add package documentation warning:** "SessionContext is not thread-safe without acquiring its embedded mutex. All mutations must hold the lock."
 
-**Acceptance:** SessionContext has all fields needed for hybrid context management
+**Concurrency Requirement:**  
+SessionContext mutations must be safe in concurrent environments. The shaping process, executor writes, and cleanup goroutines may all access the same session. All mutations (adding turns, updating summary, updating metadata) are protected by an embedded `sync.Mutex`. This prevents race conditions during shaping and turn addition.
+
+**Acceptance:** SessionContext has all fields needed for hybrid context management with concurrency safety
 
 ---
 
@@ -383,15 +426,31 @@ And you now have the exact blueprint for it.
 - [ ] Implement constructor: `New(cfg config.ContextConfig, tokenizer Tokenizer, summarizer Summarizer) *Shaper`
 - [ ] Implement `Shape(ctx context.Context, session *npc.SessionContext, persona, userMsg string) error`
   - [ ] Calculate initial token budget
-  - [ ] Check if compaction needed
-  - [ ] Extract raw tail (last N turns)
-  - [ ] Extract older turns
-  - [ ] Generate summary of older turns (if any)
-  - [ ] Update session (SummaryHistory, DroppedTurns, Turns slice)
-  - [ ] Recalculate budget
+  - [ ] Check if compaction needed (using session.NeedsCompaction())
+  - [ ] Extract raw tail (last N turns) using session.GetRawTail()
+  - [ ] Extract older turns using session.GetOlderTurns()
+  - [ ] Generate summary of older turns (if any) via summarizer
+  - [ ] **Calculate summary tokens via tokenizer**
+  - [ ] **Check if summary exceeds `config.SummaryTargetTokens * 2` (soft limit)**
+  - [ ] **If summary too long, truncate to most recent portion or regenerate shorter summary**
+  - [ ] **Acquire session lock via session.UpdateSummary() to atomically update:**
+    - [ ] **SummaryHistory (with truncation applied)**
+    - [ ] **SummaryTokens**
+    - [ ] **DroppedTurns**
+    - [ ] **LastCompactionTime**
+    - [ ] **TotalCompactions**
+  - [ ] **Trim Turns slice (remove older turns) inside session lock**
+  - [ ] Recalculate budget after compaction
   - [ ] Enforce hard cap (trim summary or drop turns if needed)
   - [ ] Return `ErrContextTooLarge` if impossible to fit
 - [ ] Create error sentinel: `var ErrContextTooLarge = errors.New("context too large to fit in token budget")`
+- [ ] Create error sentinel: `var ErrSummaryTruncated = errors.New("summary truncated due to unbounded growth")`
+
+**Summary Accumulation Requirement:**  
+Implement safeguards to prevent `SummaryHistory` from growing indefinitely across many compaction cycles. After each new summary is generated, truncate `SummaryHistory` to stay under `config.SummaryTargetTokens * 2` (a soft limit). Implement token estimation on the summary itself to avoid runaway growth. If the summary is too long, keep only the most recent portion or regenerate a shorter summary using the summarizer stub.
+
+**Integration Note:**  
+Summary truncation operations are performed inside the session mutex (via `UpdateSummary()`) to prevent inconsistent state between `SummaryHistory` and `DroppedTurns`.
 
 #### 3.5: Prompt Builder
 - [ ] Create `/internal/contextshaper/builder.go`
@@ -428,6 +487,10 @@ And you now have the exact blueprint for it.
   - [ ] **Edge case: Single turn** - No compaction needed
   - [ ] **Edge case: Huge user message** - Verify handling of oversized input
   - [ ] **Multiple compactions** - Verify cumulative DroppedTurns count
+  - [ ] **Summary truncation** - Verify summary capped at `SummaryTargetTokens * 2`
+  - [ ] **Unbounded growth prevention** - Simulate 20 compaction cycles, verify summary doesn't grow indefinitely
+  - [ ] **Concurrent access** - Run `go test -race` to verify no race conditions
+  - [ ] **Session locking** - Verify AddTurn() and UpdateSummary() are mutually exclusive
 - [ ] Create `/internal/contextshaper/builder_test.go`
   - [ ] Test prompt format with all sections
   - [ ] Test prompt with empty summary
@@ -502,20 +565,25 @@ And you now have the exact blueprint for it.
 
 - [ ] Add debug logging to `Shape()` method:
   ```go
-  log.Printf("[Context] session=%s tokens_before=%d tokens_after=%d compacted=%d raw_tail=%d",
-      sessionID, budgetBefore.Total, budgetAfter.Total, len(olderTurns), len(rawTail))
+  log.Printf("[Context] session=%s tokens_before=%d tokens_after=%d compacted=%d raw_tail=%d summary_truncated=%v",
+      sessionID, budgetBefore.Total, budgetAfter.Total, len(olderTurns), len(rawTail), wasTruncated)
   ```
 - [ ] Add conditional logging (only when compaction occurs)
-- [ ] Add metrics fields to `SessionContext`:
-  - [ ] `LastCompactionTime time.Time`
-  - [ ] `TotalCompactions int`
+- [ ] Log when summary truncation happens:
+  ```go
+  log.Printf("[Context] session=%s summary truncated: %d -> %d tokens", sessionID, oldTokens, newTokens)
+  ```
+- [ ] Metrics fields added to `SessionContext` in Step 1:
+  - [x] `LastCompactionTime time.Time`
+  - [x] `TotalCompactions int`
 - [ ] Consider adding `/internal/contextshaper/metrics.go` for future Prometheus metrics:
   - [ ] Compactions per session (counter)
   - [ ] Average tokens before/after (histogram)
   - [ ] Summary generation latency (histogram)
   - [ ] Budget overflow events (counter)
+  - [ ] Summary truncation events (counter)
 
-**Acceptance:** Context shaping operations are observable via logs
+**Acceptance:** Context shaping operations are observable via logs, including truncation events
 
 ---
 
@@ -527,8 +595,10 @@ And you now have the exact blueprint for it.
   - [ ] Simulate 50 user/NPC exchanges
   - [ ] Verify older turns get compacted
   - [ ] Verify last N turns remain raw
-  - [ ] Verify SummaryHistory grows
+  - [ ] Verify SummaryHistory grows initially
+  - [ ] **Verify SummaryHistory stops growing after hitting 2x target (truncation kicks in)**
   - [ ] Verify DroppedTurns increments
+  - [ ] Verify TotalCompactions increments
 - [ ] Test: **Oversized persona + turns**
   - [ ] Use large persona description
   - [ ] Add many turns
@@ -542,10 +612,19 @@ And you now have the exact blueprint for it.
   - [ ] Add turns one-by-one
   - [ ] Verify first compaction at turn N+1
   - [ ] Verify subsequent compactions cumulative
+- [ ] **Test: Concurrent session access**
+  - [ ] Spawn goroutines that call AddTurn() and Shape() simultaneously
+  - [ ] Run with `go test -race` to verify no race conditions
+  - [ ] Verify session state remains consistent (no torn writes)
+- [ ] **Test: Summary unbounded growth prevention**
+  - [ ] Simulate 100 compaction cycles
+  - [ ] Verify SummaryHistory never exceeds `SummaryTargetTokens * 2`
+  - [ ] Verify older summary content gets truncated
 - [ ] Create test fixtures: `/testdata/personas/large_persona.md` (for oversized tests)
 - [ ] Run integration tests: `devbox run go test ./internal/contextshaper -v -run Integration`
+- [ ] **Run race detector:** `devbox run go test ./internal/contextshaper -race`
 
-**Acceptance:** Context shaping works correctly in realistic scenarios
+**Acceptance:** Context shaping works correctly in realistic scenarios with concurrency safety and bounded summary growth
 
 ---
 
@@ -667,11 +746,13 @@ Phase 7 is complete when:
 1. **Tokenizer:** Using simple word-count approximation
    - **Future:** Integrate Ollama's tokenizer API for accurate counts
    - **Impact:** Token estimates may be slightly off (acceptable for Phase 7)
+   - **Mitigation:** Use 10% buffer on token budgets for conservative estimates
 
 2. **Summarizer:** Using stub implementation (simple concatenation)
    - **Future:** Implement LLM-based summarization with compression prompt
    - **Impact:** Summaries not semantically compressed (acceptable for Phase 7)
    - **Blocker:** Requires recursive LLM call handling (avoid infinite loops)
+   - **Note:** Phase 7 summary truncation is structural, not semantic. Full semantic summarization will occur in Phase 8 or 9.
 
 3. **Narrative Weighting:** No semantic importance scoring
    - **Future:** Phase 9 will add story-engine weighting
@@ -682,8 +763,14 @@ Phase 7 is complete when:
    - **Impact:** All requests use default model
 
 5. **Metrics/Observability:** Debug logs only, no Prometheus metrics
-   - **Future:** Add metrics for compaction frequency, token usage
+   - **Future:** Add metrics for compaction frequency, token usage, summary truncation events
    - **Impact:** Limited production observability
+
+6. **Summary Growth Bounds:** Simple truncation strategy (keep most recent portion)
+   - **Current:** Truncate to `SummaryTargetTokens * 2` when exceeded
+   - **Future:** Implement semantic re-summarization using LLM
+   - **Impact:** Very long sessions (100+ compactions) may lose older context details
+   - **Note:** Structural truncation prevents unbounded growth; semantic compression deferred
 
 ---
 
@@ -716,21 +803,47 @@ Phase 7 is complete when:
 
 ## 17. Risk Mitigation
 
-**Risk:** Token estimation inaccurate with simple tokenizer
+**Risk #1: SessionContext Race Conditions**
+- **Threat:** Concurrent access from shaping, executor writes, and cleanup goroutines causes data races
+- **Mitigation:** Embed `sync.Mutex` in SessionContext, protect all mutations
+- **Validation:** Run `go test -race` on all contextshaper and executor tests
+- **Scope:** All methods that mutate Turns, SummaryHistory, DroppedTurns, or metadata fields
+
+**Risk #2: SummaryHistory Unbounded Growth**
+- **Threat:** Multiple compaction cycles cause summary to grow indefinitely, defeating token budgets
+- **Mitigation:** Truncate summary to `SummaryTargetTokens * 2` after each compaction
+- **Validation:** Integration test with 100 compaction cycles verifies bounded growth
+- **Scope:** Summary truncation logic in `Shape()` method, logged when triggered
+
+**Risk #3: Token Estimation Inaccurate**
+- **Threat:** Simple tokenizer (word-count) produces estimates 10-30% off from real Ollama tokens
 - **Mitigation:** Use conservative buffer (10% headroom on budgets)
 - **Validation:** Test with real Ollama and compare estimates
+- **Scope:** Document in tokenizer stub that accuracy will improve with Ollama integration
 
-**Risk:** Summary generation stub doesn't compress
-- **Mitigation:** Document clearly in logs/tests that compression pending
+**Risk #4: Summary Generation Stub Doesn't Compress**
+- **Threat:** Stub summarizer doesn't actually compress, summary grows linearly with turns
+- **Mitigation:** Document clearly in logs/tests that compression pending, use truncation as fallback
 - **Validation:** Phase 7 focuses on structure, compression in future phase
+- **Scope:** Stub implementation is intentional; truncation prevents runaway growth
 
-**Risk:** Performance > 10ms for large sessions
-- **Mitigation:** Implement token caching, profile hot paths
+**Risk #5: Performance > 10ms for Large Sessions**
+- **Threat:** Shaping overhead for 50+ turn sessions exceeds performance target
+- **Mitigation:** Implement token caching (already in Turn struct), profile hot paths
 - **Validation:** Benchmark tests enforce performance targets
+- **Scope:** Optimize tokenization, avoid redundant string operations
 
-**Risk:** Hard cap impossible to satisfy (persona too large)
-- **Mitigation:** Return clear error (ErrContextTooLarge)
+**Risk #6: Hard Cap Impossible to Satisfy**
+- **Threat:** Persona + user message alone exceed max_context_tokens
+- **Mitigation:** Return clear error (ErrContextTooLarge) with helpful message
 - **Validation:** Test with oversized persona fixtures
+- **Scope:** Edge case handled gracefully, user receives actionable error
+
+**Risk #7: Inconsistent State Between SummaryHistory and DroppedTurns**
+- **Threat:** Race condition during truncation leaves metadata out of sync
+- **Mitigation:** Perform truncation inside session mutex via `UpdateSummary()` method
+- **Validation:** Concurrent test verifies atomicity of summary updates
+- **Scope:** Integration note ensures truncation and metadata updates are atomic
 
 ---
 
