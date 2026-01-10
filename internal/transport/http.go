@@ -12,10 +12,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"npc_service/internal/brain"
 	"npc_service/internal/contextstore"
+	"npc_service/internal/executor"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
+	"npc_service/internal/router"
 	"npc_service/internal/tts"
 )
 
@@ -23,7 +24,8 @@ import (
 type HTTPHandler struct {
 	Store     contextstore.Store
 	Reg       registry.Registry
-	Brain     brain.Brain
+	Router    router.Router
+	Executor  executor.Executor
 	TTS       tts.Streamer
 	AudioDir  string // Directory to store audio files
 	ServerURL string // Base URL for audio file access
@@ -80,13 +82,30 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Text: req.Message,
 	})
 
+	// Plan the route
+	plan, err := h.Router.Plan(router.RouteRequest{
+		PersonaID: req.NPC,
+		SessionID: req.SessionID,
+	})
+	if err != nil {
+		log.Printf("Route planning failed for %s: %v", req.NPC, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
+
 	// Generate LLM response (buffered, non-streaming)
 	ctx := r.Context()
 	var fullResponse string
 
-	err := h.Brain.Generate(ctx, persona, ctxObj, req.Message, func(delta string) error {
-		fullResponse += delta
-		return nil
+	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
+		Plan:        plan,
+		Persona:     persona,
+		Session:     ctxObj,
+		UserMessage: req.Message,
+		DeltaCallback: func(delta string) error {
+			fullResponse += delta
+			return nil
+		},
 	})
 
 	// Prepare response

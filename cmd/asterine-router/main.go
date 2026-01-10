@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"time"
 
-	"npc_service/internal/brain"
 	"npc_service/internal/config"
 	"npc_service/internal/contextstore"
+	"npc_service/internal/executor"
 	"npc_service/internal/registry"
+	"npc_service/internal/router"
 	"npc_service/internal/transport"
 	"npc_service/internal/tts"
 )
@@ -48,10 +49,19 @@ func main() {
 	log.Printf("Context sweeper started (idle: %v, interval: %v, max: %d)",
 		idleTimeout, cleanupInterval, cfg.Context.MaxSessions)
 
-	// Initialize brain (LLM)
-	brainInstance := brain.New(cfg.LLM)
-	log.Printf("Brain initialized (endpoint: %s, model: %s, timeout: %dms)",
-		cfg.LLM.Endpoint, cfg.LLM.Model, cfg.LLM.TimeoutMs)
+	// Initialize router
+	routerCfg := cfg.Routing.ToRouterConfig()
+	rtr, err := router.New(routerCfg)
+	if err != nil {
+		log.Fatalf("Failed to initialize router: %v", err)
+	}
+	log.Printf("Router initialized (default model: %s)", routerCfg.DefaultModel)
+
+	// Initialize executor
+	brainFactory := executor.NewHTTPBrainFactory()
+	policy := executor.NewSelectiveFallbackPolicy()
+	exec := executor.New(brainFactory, policy)
+	log.Printf("Executor initialized with selective fallback policy")
 
 	// Initialize TTS
 	ttsStreamer := tts.New(cfg.TTS)
@@ -60,10 +70,11 @@ func main() {
 
 	// Setup WebSocket handler
 	wsHandler := &transport.WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: brainInstance,
-		TTS:   ttsStreamer,
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      ttsStreamer,
 	}
 
 	// Setup HTTP fallback handler
@@ -72,7 +83,8 @@ func main() {
 	httpHandler := &transport.HTTPHandler{
 		Store:     store,
 		Reg:       reg,
-		Brain:     brainInstance,
+		Router:    rtr,
+		Executor:  exec,
 		TTS:       ttsStreamer,
 		AudioDir:  audioDir,
 		ServerURL: serverURL,

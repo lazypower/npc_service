@@ -81,13 +81,14 @@ func TestHTTPHandler_Success(t *testing.T) {
 			"test_npc": {ID: "test_npc", Name: "Test NPC", Body: "Test persona"},
 		},
 	}
-	br := &mockBrain{response: "NPC response here"}
+	rtr, exec := newMockRouterExecutor("NPC response here", nil)
 	ttsStreamer := &mockTTS{data: []byte("audio")}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
-		Brain:     br,
+		Router:    rtr,
+		Executor:  exec,
 		TTS:       ttsStreamer,
 		AudioDir:  t.TempDir(),
 		ServerURL: "http://localhost:8080",
@@ -205,12 +206,13 @@ func TestHTTPHandler_BrainError(t *testing.T) {
 			"test_npc": {ID: "test_npc"},
 		},
 	}
-	br := &mockBrain{err: errors.New("brain failed")}
+	rtr, exec := newMockRouterExecutor("", errors.New("brain failed"))
 
 	handler := &HTTPHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
 	}
 
 	reqBody := httpRequest{
@@ -250,12 +252,13 @@ func TestHTTPHandler_SessionPersistence(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
-		Brain:     br,
+		Router:    rtr,
+		Executor:  exec,
 		TTS:       &mockTTS{},
 		AudioDir:  "",
 		ServerURL: "",
@@ -302,13 +305,14 @@ func TestHTTPHandler_NoAudioURL_WhenTTSFails(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 	ttsStreamer := &mockTTS{err: errors.New("tts failed")}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
-		Brain:     br,
+		Router:    rtr,
+		Executor:  exec,
 		TTS:       ttsStreamer,
 		AudioDir:  t.TempDir(),
 		ServerURL: "http://localhost:8080",
@@ -341,13 +345,14 @@ func TestHTTPHandler_NoAudioURL_WhenNoAudioDir(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 	ttsStreamer := &mockTTS{data: []byte("audio")}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
-		Brain:     br,
+		Router:    rtr,
+		Executor:  exec,
 		TTS:       ttsStreamer,
 		AudioDir:  "", // No audio directory configured
 		ServerURL: "http://localhost:8080",
@@ -377,14 +382,15 @@ func TestHTTPHandler_AudioFileGeneration(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 	audioData := []byte("fake audio data")
 	ttsStreamer := &mockTTS{data: audioData}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
-		Brain:     br,
+		Router:    rtr,
+		Executor:  exec,
 		TTS:       ttsStreamer,
 		AudioDir:  tmpDir,
 		ServerURL: "http://localhost:8080",
@@ -433,13 +439,14 @@ func TestHTTPHandler_TouchUpdatesSession(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 
 	handler := &HTTPHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	reqBody := httpRequest{NPC: "npc", SessionID: "s1", Message: "Test"}
@@ -466,13 +473,14 @@ func TestHTTPHandler_ContentType(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 
 	handler := &HTTPHandler{
-		Store: contextstore.NewInMemoryStore(),
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    contextstore.NewInMemoryStore(),
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	reqBody := httpRequest{NPC: "npc", SessionID: "s1", Message: "Test"}

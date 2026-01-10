@@ -11,19 +11,21 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"npc_service/internal/brain"
 	"npc_service/internal/contextstore"
+	"npc_service/internal/executor"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
+	"npc_service/internal/router"
 	"npc_service/internal/tts"
 )
 
 // WSHandler handles WebSocket connections for NPC interactions
 type WSHandler struct {
-	Store contextstore.Store
-	Reg   registry.Registry
-	Brain brain.Brain
-	TTS   tts.Streamer
+	Store    contextstore.Store
+	Reg      registry.Registry
+	Router   router.Router
+	Executor executor.Executor
+	TTS      tts.Streamer
 }
 
 type interactRequest struct {
@@ -167,35 +169,50 @@ func (h *WSHandler) streamResponse(
 	persona registry.Persona,
 	ctxObj npc.SessionContext,
 ) (string, error) {
+	// Plan the route
+	plan, err := h.Router.Plan(router.RouteRequest{
+		PersonaID: req.NPC,
+		SessionID: req.SessionID,
+	})
+	if err != nil {
+		return "", err
+	}
+
 	var fullResponse string
 
-	err := h.Brain.Generate(ctx, persona, ctxObj, req.Message, func(delta string) error {
-		// 1. Send text delta
-		if err := conn.WriteJSON(textFrame{
-			Type:  "interact.text",
-			Delta: delta,
-		}); err != nil {
-			// TODO: Distinguish between client disconnect vs server error
-			return err
-		}
+	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
+		Plan:        plan,
+		Persona:     persona,
+		Session:     ctxObj,
+		UserMessage: req.Message,
+		DeltaCallback: func(delta string) error {
+			// 1. Send text delta
+			if err := conn.WriteJSON(textFrame{
+				Type:  "interact.text",
+				Delta: delta,
+			}); err != nil {
+				// TODO: Distinguish between client disconnect vs server error
+				return err
+			}
 
-		// 2. Stream audio chunks if requested
-		if req.StreamAudio {
-			// TODO: Handle TTS errors more gracefully (partial audio on failure)
-			_ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
-				if err := conn.WriteMessage(websocket.BinaryMessage, audioChunk); err != nil {
-					// TODO: Should TTS errors stop text streaming?
-					return err
-				}
-				return nil
-			})
-		}
+			// 2. Stream audio chunks if requested
+			if req.StreamAudio {
+				// TODO: Handle TTS errors more gracefully (partial audio on failure)
+				_ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
+					if err := conn.WriteMessage(websocket.BinaryMessage, audioChunk); err != nil {
+						// TODO: Should TTS errors stop text streaming?
+						return err
+					}
+					return nil
+				})
+			}
 
-		// 3. Accumulate full response
-		fullResponse += delta
+			// 3. Accumulate full response
+			fullResponse += delta
 
-		// TODO: Check ctx.Done() here to stop streaming early on cancellation
-		return nil
+			// TODO: Check ctx.Done() here to stop streaming early on cancellation
+			return nil
+		},
 	})
 
 	return fullResponse, err

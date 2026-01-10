@@ -46,14 +46,15 @@ func TestWSHandler_Success(t *testing.T) {
 			"test_npc": {ID: "test_npc", Name: "Test", Body: "Persona"},
 		},
 	}
-	br := &mockBrain{response: "NPC response"}
+	rtr, exec := newMockRouterExecutor("NPC response", nil)
 	ttsStreamer := &mockTTS{}
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   ttsStreamer,
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      ttsStreamer,
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -119,11 +120,13 @@ func TestWSHandler_Success(t *testing.T) {
 }
 
 func TestWSHandler_InvalidRequest(t *testing.T) {
+	rtr, exec := newMockRouterExecutor("", nil)
 	handler := &WSHandler{
-		Store: contextstore.NewInMemoryStore(),
-		Reg:   &mockRegistry{},
-		Brain: &mockBrain{},
-		TTS:   &mockTTS{},
+		Store:    contextstore.NewInMemoryStore(),
+		Reg:      &mockRegistry{},
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -156,11 +159,13 @@ func TestWSHandler_InvalidRequest(t *testing.T) {
 }
 
 func TestWSHandler_WrongType(t *testing.T) {
+	rtr, exec := newMockRouterExecutor("", nil)
 	handler := &WSHandler{
-		Store: contextstore.NewInMemoryStore(),
-		Reg:   &mockRegistry{},
-		Brain: &mockBrain{},
-		TTS:   &mockTTS{},
+		Store:    contextstore.NewInMemoryStore(),
+		Reg:      &mockRegistry{},
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -190,11 +195,13 @@ func TestWSHandler_WrongType(t *testing.T) {
 }
 
 func TestWSHandler_UnknownNPC(t *testing.T) {
+	rtr, exec := newMockRouterExecutor("", nil)
 	handler := &WSHandler{
-		Store: contextstore.NewInMemoryStore(),
-		Reg:   &mockRegistry{personas: map[string]registry.Persona{}},
-		Brain: &mockBrain{},
-		TTS:   &mockTTS{},
+		Store:    contextstore.NewInMemoryStore(),
+		Reg:      &mockRegistry{personas: map[string]registry.Persona{}},
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -239,15 +246,16 @@ func TestWSHandler_WithAudio(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 	audioData := []byte("audio chunk")
 	ttsStreamer := &mockTTS{data: audioData}
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   ttsStreamer,
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      ttsStreamer,
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -313,13 +321,14 @@ func TestWSHandler_BrainError_NoContextSave(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{err: context.DeadlineExceeded}
+	rtr, exec := newMockRouterExecutor("", context.DeadlineExceeded)
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -361,13 +370,14 @@ func TestWSHandler_SessionPersistence(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -431,13 +441,14 @@ func TestWSHandler_TouchUpdatesLastSeen(t *testing.T) {
 			"npc": {ID: "npc"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -482,13 +493,14 @@ func TestWSHandler_MultipleNPCsSameSession(t *testing.T) {
 			"npc2": {ID: "npc2"},
 		},
 	}
-	br := &mockBrain{response: "Response"}
+	rtr, exec := newMockRouterExecutor("Response", nil)
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -539,13 +551,14 @@ func TestWSHandler_StreamingMultipleDeltas(t *testing.T) {
 		},
 	}
 
-	br := &multiDeltaBrain{deltas: []string{"Hello", " ", "world"}}
+	rtr, exec := newMockRouterExecutorMultiDelta([]string{"Hello", " ", "world"})
 
 	handler := &WSHandler{
-		Store: store,
-		Reg:   reg,
-		Brain: br,
-		TTS:   &mockTTS{},
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -567,8 +580,9 @@ func TestWSHandler_StreamingMultipleDeltas(t *testing.T) {
 	conn.WriteJSON(req)
 
 	// Read multiple text frames
+	expectedDeltas := []string{"Hello", " ", "world"}
 	receivedDeltas := []string{}
-	for i := 0; i < len(br.deltas); i++ {
+	for i := 0; i < len(expectedDeltas); i++ {
 		var resp textFrame
 		if err := conn.ReadJSON(&resp); err != nil {
 			t.Fatalf("Failed to read frame %d: %v", i, err)
@@ -584,20 +598,20 @@ func TestWSHandler_StreamingMultipleDeltas(t *testing.T) {
 	conn.ReadJSON(&doneResp)
 
 	// Verify all deltas received
-	if len(receivedDeltas) != len(br.deltas) {
-		t.Errorf("Received %d deltas, want %d", len(receivedDeltas), len(br.deltas))
+	if len(receivedDeltas) != len(expectedDeltas) {
+		t.Errorf("Received %d deltas, want %d", len(receivedDeltas), len(expectedDeltas))
 	}
 
 	for i, delta := range receivedDeltas {
-		if delta != br.deltas[i] {
-			t.Errorf("Delta[%d] = %q, want %q", i, delta, br.deltas[i])
+		if delta != expectedDeltas[i] {
+			t.Errorf("Delta[%d] = %q, want %q", i, delta, expectedDeltas[i])
 		}
 	}
 
 	// Verify full response saved
 	ctx, _ := store.Get("session-1", "npc")
 	fullText := ""
-	for _, d := range br.deltas {
+	for _, d := range expectedDeltas {
 		fullText += d
 	}
 
