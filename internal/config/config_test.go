@@ -40,25 +40,45 @@ func TestLoad_ValidConfig(t *testing.T) {
 		t.Errorf("LLM.TimeoutMs = %d, want 25000", cfg.LLM.TimeoutMs)
 	}
 
-	// Verify TTS config
+	// Verify TTS config (Phase 8)
 	if cfg.TTS.Enabled != false {
 		t.Errorf("TTS.Enabled = %v, want false", cfg.TTS.Enabled)
 	}
 
-	if cfg.TTS.Endpoint != "http://test-tts:8800" {
-		t.Errorf("TTS.Endpoint = %q, want %q", cfg.TTS.Endpoint, "http://test-tts:8800")
+	if cfg.TTS.Engine != "mock" {
+		t.Errorf("TTS.Engine = %q, want %q", cfg.TTS.Engine, "mock")
 	}
 
-	if cfg.TTS.TimeoutMs != 4000 {
-		t.Errorf("TTS.TimeoutMs = %d, want 4000", cfg.TTS.TimeoutMs)
+	if cfg.TTS.OutputFormat != "wav" {
+		t.Errorf("TTS.OutputFormat = %q, want %q", cfg.TTS.OutputFormat, "wav")
 	}
 
-	if cfg.TTS.Format != "pcm_22000" {
-		t.Errorf("TTS.Format = %q, want %q", cfg.TTS.Format, "pcm_22000")
+	if cfg.TTS.Voice != "test_voice" {
+		t.Errorf("TTS.Voice = %q, want %q", cfg.TTS.Voice, "test_voice")
 	}
 
-	if cfg.TTS.ChunkSize != 2048 {
-		t.Errorf("TTS.ChunkSize = %d, want 2048", cfg.TTS.ChunkSize)
+	if cfg.TTS.SampleRate != 24000 {
+		t.Errorf("TTS.SampleRate = %d, want 24000", cfg.TTS.SampleRate)
+	}
+
+	if cfg.TTS.Kokoro.BaseURL != "http://test-kokoro:8000" {
+		t.Errorf("TTS.Kokoro.BaseURL = %q, want %q", cfg.TTS.Kokoro.BaseURL, "http://test-kokoro:8000")
+	}
+
+	if cfg.TTS.Kokoro.TimeoutS != 5 {
+		t.Errorf("TTS.Kokoro.TimeoutS = %d, want 5", cfg.TTS.Kokoro.TimeoutS)
+	}
+
+	if cfg.TTS.OpenAI.Model != "gpt-4o-mini-tts" {
+		t.Errorf("TTS.OpenAI.Model = %q, want %q", cfg.TTS.OpenAI.Model, "gpt-4o-mini-tts")
+	}
+
+	if cfg.TTS.OpenAI.Voice != "alloy" {
+		t.Errorf("TTS.OpenAI.Voice = %q, want %q", cfg.TTS.OpenAI.Voice, "alloy")
+	}
+
+	if cfg.TTS.OpenAI.APIKeyEnv != "TEST_OPENAI_KEY" {
+		t.Errorf("TTS.OpenAI.APIKeyEnv = %q, want %q", cfg.TTS.OpenAI.APIKeyEnv, "TEST_OPENAI_KEY")
 	}
 
 	// Verify Context config
@@ -245,10 +265,13 @@ llm:
 
 tts:
   enabled: true
-  endpoint: "http://localhost:8800"
-  timeout_ms: 3000
-  format: "pcm_16000"
-  chunk_size: 1024
+  engine: kokoro
+  output_format: wav
+  voice: test_voice
+  sample_rate: 24000
+  kokoro:
+    base_url: "http://localhost:8000"
+    timeout_s: 10
 
 context:
   idle_timeout_s: 120

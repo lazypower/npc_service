@@ -2,14 +2,11 @@
 package transport
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	"npc_service/internal/contextstore"
@@ -17,7 +14,6 @@ import (
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
-	"npc_service/internal/tts"
 )
 
 // HTTPHandler handles HTTP POST requests for NPC interactions
@@ -26,7 +22,7 @@ type HTTPHandler struct {
 	Reg       registry.Registry
 	Router    router.Router
 	Executor  executor.Executor
-	TTS       tts.Streamer
+	// TTS       tts.Streamer // TODO Phase 8: Replace with tts.TTSAdapter
 	AudioDir  string // Directory to store audio files
 	ServerURL string // Base URL for audio file access
 }
@@ -123,10 +119,10 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		h.Store.Put(req.SessionID, req.NPC, ctxObj)
 
-		// Optionally generate TTS audio file
-		if audioURL, err := h.generateAudioFile(ctx, req.NPC, req.SessionID, fullResponse); err == nil {
-			resp.AudioURL = &audioURL
-		}
+		// Optionally generate TTS audio file (disabled until Phase 8 Step 12)
+		// if audioURL, err := h.generateAudioFile(ctx, req.NPC, req.SessionID, fullResponse); err == nil {
+		// 	resp.AudioURL = &audioURL
+		// }
 	} else if err != nil {
 		log.Printf("HTTP LLM generation error: %v", err)
 	}
@@ -137,38 +133,42 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // generateAudioFile creates an audio file from text and returns the URL
+// TODO Phase 8 Step 12: Reimplement with tts.TTSAdapter
 func (h *HTTPHandler) generateAudioFile(ctx context.Context, npcID, sessionID, text string) (string, error) {
-	// Ensure audio directory exists
-	if h.AudioDir == "" {
-		return "", fmt.Errorf("audio directory not configured")
-	}
-
-	if err := os.MkdirAll(h.AudioDir, 0755); err != nil {
-		return "", fmt.Errorf("failed to create audio directory: %w", err)
-	}
-
-	// Generate filename
-	timestamp := time.Now().Unix()
-	filename := fmt.Sprintf("%s-%s-%d.pcm", npcID, sessionID, timestamp)
-	filepath := filepath.Join(h.AudioDir, filename)
-
-	// Buffer audio data
-	var audioBuffer bytes.Buffer
-	err := h.TTS.Stream(ctx, text, func(chunk []byte) error {
-		_, err := audioBuffer.Write(chunk)
-		return err
-	})
-
-	if err != nil || audioBuffer.Len() == 0 {
-		return "", fmt.Errorf("TTS generation failed or empty")
-	}
-
-	// Write to file
-	if err := os.WriteFile(filepath, audioBuffer.Bytes(), 0644); err != nil {
-		return "", fmt.Errorf("failed to write audio file: %w", err)
-	}
-
-	// Return URL
-	url := h.ServerURL + "/audio/" + filename
-	return url, nil
+	return "", fmt.Errorf("TTS not yet integrated in Phase 8")
+	
+	// Old implementation commented out - will be replaced in Step 12
+	// // Ensure audio directory exists
+	// if h.AudioDir == "" {
+	// 	return "", fmt.Errorf("audio directory not configured")
+	// }
+	// 
+	// if err := os.MkdirAll(h.AudioDir, 0755); err != nil {
+	// 	return "", fmt.Errorf("failed to create audio directory: %w", err)
+	// }
+	// 
+	// // Generate filename
+	// timestamp := time.Now().Unix()
+	// filename := fmt.Sprintf("%s-%s-%d.pcm", npcID, sessionID, timestamp)
+	// filepath := filepath.Join(h.AudioDir, filename)
+	// 
+	// // Buffer audio data
+	// var audioBuffer bytes.Buffer
+	// err := h.TTS.Stream(ctx, text, func(chunk []byte) error {
+	// 	_, err := audioBuffer.Write(chunk)
+	// 	return err
+	// })
+	// 
+	// if err != nil || audioBuffer.Len() == 0 {
+	// 	return "", fmt.Errorf("TTS generation failed or empty")
+	// }
+	// 
+	// // Write to file
+	// if err := os.WriteFile(filepath, audioBuffer.Bytes(), 0644); err != nil {
+	// 	return "", fmt.Errorf("failed to write audio file: %w", err)
+	// }
+	// 
+	// // Return URL
+	// url := h.ServerURL + "/audio/" + filename
+	// return url, nil
 }

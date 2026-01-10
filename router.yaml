@@ -10,10 +10,17 @@ llm:
 
 tts:
   enabled: true
-  endpoint: "http://localhost:8800"
-  timeout_ms: 3000
-  format: "pcm_16000"
-  chunk_size: 1024
+  engine: kokoro           # "kokoro" | "openai" | "piper" | "mock"
+  output_format: wav       # "wav", "pcm", "mp3" (future-supported)
+  voice: fi_default        # engine-specific voice id
+  sample_rate: 24000       # WAV sample rate
+  kokoro:
+    base_url: http://localhost:8000
+    timeout_s: 10
+  openai:
+    model: gpt-4o-mini-tts
+    voice: alloy
+    api_key_env: OPENAI_API_KEY
 
 context:
   idle_timeout_s: 120

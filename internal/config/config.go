@@ -23,11 +23,22 @@ type LLMConfig struct {
 }
 
 type TTSConfig struct {
-	Enabled   bool   `mapstructure:"enabled"`
-	Endpoint  string `mapstructure:"endpoint"`
-	TimeoutMs int    `mapstructure:"timeout_ms"`
-	Format    string `mapstructure:"format"`
-	ChunkSize int    `mapstructure:"chunk_size"`
+	Enabled      bool   `mapstructure:"enabled"`
+	Engine       string `mapstructure:"engine"`        // "kokoro" | "openai" | "piper" | "mock"
+	OutputFormat string `mapstructure:"output_format"` // "wav", "pcm", "mp3"
+	Voice        string `mapstructure:"voice"`
+	SampleRate   int    `mapstructure:"sample_rate"`
+
+	Kokoro struct {
+		BaseURL  string `mapstructure:"base_url"`
+		TimeoutS int    `mapstructure:"timeout_s"`
+	} `mapstructure:"kokoro"`
+
+	OpenAI struct {
+		Model     string `mapstructure:"model"`
+		Voice     string `mapstructure:"voice"`
+		APIKeyEnv string `mapstructure:"api_key_env"`
+	} `mapstructure:"openai"`
 }
 
 type ContextConfig struct {

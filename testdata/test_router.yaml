@@ -10,10 +10,17 @@ llm:
 
 tts:
   enabled: false
-  endpoint: "http://test-tts:8800"
-  timeout_ms: 4000
-  format: "pcm_22000"
-  chunk_size: 2048
+  engine: mock
+  output_format: wav
+  voice: test_voice
+  sample_rate: 24000
+  kokoro:
+    base_url: http://test-kokoro:8000
+    timeout_s: 5
+  openai:
+    model: gpt-4o-mini-tts
+    voice: alloy
+    api_key_env: TEST_OPENAI_KEY
 
 context:
   idle_timeout_s: 180

@@ -18,7 +18,7 @@ import (
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
 	"npc_service/internal/transport"
-	"npc_service/internal/tts"
+	// "npc_service/internal/tts" // TODO Phase 8 Step 11
 )
 
 func main() {
@@ -105,10 +105,12 @@ func main() {
 	exec := executor.New(queue, policy, shaper)
 	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
-	// Initialize TTS
-	ttsStreamer := tts.New(cfg.TTS)
-	log.Printf("TTS initialized (enabled: %v, endpoint: %s, format: %s)",
-		cfg.TTS.Enabled, cfg.TTS.Endpoint, cfg.TTS.Format)
+	// TODO Phase 8 Step 11: Initialize TTS adapter
+	// ttsAdapter, err := tts.NewAdapter(cfg.TTS)
+	// if err != nil {
+	// 	log.Fatalf("Failed to initialize TTS: %v", err)
+	// }
+	log.Printf("TTS not yet integrated (Phase 8 in progress)")
 
 	// Setup WebSocket handler
 	wsHandler := &transport.WSHandler{
@@ -116,7 +118,7 @@ func main() {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      ttsStreamer,
+		// TTS:      ttsAdapter, // TODO Phase 8 Step 11
 	}
 
 	// Setup HTTP fallback handler
@@ -127,7 +129,7 @@ func main() {
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		TTS:       ttsStreamer,
+		// TTS:       ttsAdapter, // TODO Phase 8 Step 11
 		AudioDir:  audioDir,
 		ServerURL: serverURL,
 	}

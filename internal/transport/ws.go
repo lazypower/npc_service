@@ -16,7 +16,6 @@ import (
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
-	"npc_service/internal/tts"
 )
 
 // WSHandler handles WebSocket connections for NPC interactions
@@ -25,7 +24,7 @@ type WSHandler struct {
 	Reg      registry.Registry
 	Router   router.Router
 	Executor executor.Executor
-	TTS      tts.Streamer
+	// TTS      tts.Streamer // TODO Phase 8: Replace with tts.TTSAdapter
 }
 
 type interactRequest struct {
@@ -195,17 +194,16 @@ func (h *WSHandler) streamResponse(
 				return err
 			}
 
-			// 2. Stream audio chunks if requested
-			if req.StreamAudio {
-				// TODO: Handle TTS errors more gracefully (partial audio on failure)
-				_ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
-					if err := conn.WriteMessage(websocket.BinaryMessage, audioChunk); err != nil {
-						// TODO: Should TTS errors stop text streaming?
-						return err
-					}
-					return nil
-				})
-			}
+			// 2. Stream audio chunks if requested (disabled until Phase 8 Step 12)
+			// if req.StreamAudio {
+			// 	// TODO Phase 8 Step 12: Reimplement with tts.TTSAdapter
+			// 	// _ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
+			// 	// 	if err := conn.WriteMessage(websocket.BinaryMessage, audioChunk); err != nil {
+			// 	// 		return err
+			// 	// 	}
+			// 	// 	return nil
+			// 	// })
+			// }
 
 			// 3. Accumulate full response
 			fullResponse += delta

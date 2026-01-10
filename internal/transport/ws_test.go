@@ -25,14 +25,13 @@ func TestWSHandler_Success(t *testing.T) {
 		},
 	}
 	rtr, exec := newMockRouterExecutor("NPC response", nil)
-	ttsStreamer := &mockTTS{}
+	// ttsStreamer := &mockTTS{}
 
 	handler := &WSHandler{
 		Store:    store,
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      ttsStreamer,
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -104,7 +103,6 @@ func TestWSHandler_InvalidRequest(t *testing.T) {
 		Reg:      &mockRegistry{},
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -143,7 +141,6 @@ func TestWSHandler_WrongType(t *testing.T) {
 		Reg:      &mockRegistry{},
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -179,7 +176,6 @@ func TestWSHandler_UnknownNPC(t *testing.T) {
 		Reg:      &mockRegistry{personas: map[string]registry.Persona{}},
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -225,15 +221,14 @@ func TestWSHandler_WithAudio(t *testing.T) {
 		},
 	}
 	rtr, exec := newMockRouterExecutor("Response", nil)
-	audioData := []byte("audio chunk")
-	ttsStreamer := &mockTTS{data: audioData}
+	// audioData := []byte("audio chunk") // TODO Phase 8 Step 12
+	// ttsStreamer := &mockTTS{data: audioData}
 
 	handler := &WSHandler{
 		Store:    store,
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      ttsStreamer,
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -268,20 +263,8 @@ func TestWSHandler_WithAudio(t *testing.T) {
 	}
 
 	// Read binary frame (audio)
-	msgType, audioResp, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("Failed to read audio frame: %v", err)
-	}
-
-	if msgType != websocket.BinaryMessage {
-		t.Errorf("Message type = %d, want %d (binary)", msgType, websocket.BinaryMessage)
-	}
-
-	if string(audioResp) != string(audioData) {
-		t.Errorf("Audio data = %q, want %q", audioResp, audioData)
-	}
-
-	// Read done frame
+	// TODO Phase 8 Step 12: Re-enable audio streaming tests
+	// For now, expect done frame immediately (no audio)
 	var doneResp textFrame
 	if err := conn.ReadJSON(&doneResp); err != nil {
 		t.Fatalf("Failed to read done frame: %v", err)
@@ -306,7 +289,6 @@ func TestWSHandler_BrainError_NoContextSave(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -355,7 +337,6 @@ func TestWSHandler_SessionPersistence(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -426,7 +407,6 @@ func TestWSHandler_TouchUpdatesLastSeen(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -478,7 +458,6 @@ func TestWSHandler_MultipleNPCsSameSession(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)
@@ -536,7 +515,6 @@ func TestWSHandler_StreamingMultipleDeltas(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	server, wsURL := setupWSTestServer(handler)

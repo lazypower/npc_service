@@ -2,35 +2,33 @@ package transport
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"npc_service/internal/contextstore"
 	"npc_service/internal/registry"
-	"npc_service/internal/tts"
-	"os"
-	"path/filepath"
+	// "os" // TODO Phase 8 Step 12
+	// "path/filepath" // TODO Phase 8 Step 12
 	"strings"
 	"testing"
 )
 
-// Mock TTS
-type mockTTS struct {
-	data []byte
-	err  error
-}
-
-func (m *mockTTS) Stream(ctx context.Context, text string, write tts.BinaryWriter) error {
-	if m.err != nil {
-		return m.err
-	}
-	if len(m.data) > 0 {
-		write(m.data)
-	}
-	return nil
-}
+// TODO Phase 8 Step 12: Add mock TTS adapter for testing
+// type mockTTS struct {
+// 	data []byte
+// 	err  error
+// }
+// 
+// func (m *mockTTS) Stream(ctx context.Context, text string, write tts.BinaryWriter) error {
+// 	if m.err != nil {
+// 		return m.err
+// 	}
+// 	if len(m.data) > 0 {
+// 		write(m.data)
+// 	}
+// 	return nil
+// }
 
 // Mock Registry
 type mockRegistry struct {
@@ -58,14 +56,13 @@ func TestHTTPHandler_Success(t *testing.T) {
 		},
 	}
 	rtr, exec := newMockRouterExecutor("NPC response here", nil)
-	ttsStreamer := &mockTTS{data: []byte("audio")}
+	// ttsStreamer := &mockTTS{data: []byte("audio")}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		TTS:       ttsStreamer,
 		AudioDir:  t.TempDir(),
 		ServerURL: "http://localhost:8080",
 	}
@@ -103,11 +100,10 @@ func TestHTTPHandler_Success(t *testing.T) {
 		t.Errorf("Response Text = %q, want %q", resp.Text, "NPC response here")
 	}
 
-	// Should have audio URL
-	if resp.AudioURL == nil {
-		t.Error("Response AudioURL is nil, want URL")
-	} else if !strings.Contains(*resp.AudioURL, "/audio/") {
-		t.Errorf("AudioURL = %q, want to contain '/audio/'", *resp.AudioURL)
+	// TODO Phase 8 Step 12: Re-enable audio URL tests
+	// Should NOT have audio URL until Phase 8 Step 12 is complete
+	if resp.AudioURL != nil {
+		t.Errorf("Response AudioURL = %q, want nil (TTS not yet integrated)", *resp.AudioURL)
 	}
 
 	// Verify session was saved
@@ -235,7 +231,6 @@ func TestHTTPHandler_SessionPersistence(t *testing.T) {
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		TTS:       &mockTTS{},
 		AudioDir:  "",
 		ServerURL: "",
 	}
@@ -282,14 +277,13 @@ func TestHTTPHandler_NoAudioURL_WhenTTSFails(t *testing.T) {
 		},
 	}
 	rtr, exec := newMockRouterExecutor("Response", nil)
-	ttsStreamer := &mockTTS{err: errors.New("tts failed")}
+	// ttsStreamer := &mockTTS{err: errors.New("tts failed")}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		TTS:       ttsStreamer,
 		AudioDir:  t.TempDir(),
 		ServerURL: "http://localhost:8080",
 	}
@@ -322,14 +316,13 @@ func TestHTTPHandler_NoAudioURL_WhenNoAudioDir(t *testing.T) {
 		},
 	}
 	rtr, exec := newMockRouterExecutor("Response", nil)
-	ttsStreamer := &mockTTS{data: []byte("audio")}
+	// ttsStreamer := &mockTTS{data: []byte("audio")}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		TTS:       ttsStreamer,
 		AudioDir:  "", // No audio directory configured
 		ServerURL: "http://localhost:8080",
 	}
@@ -359,15 +352,14 @@ func TestHTTPHandler_AudioFileGeneration(t *testing.T) {
 		},
 	}
 	rtr, exec := newMockRouterExecutor("Response", nil)
-	audioData := []byte("fake audio data")
-	ttsStreamer := &mockTTS{data: audioData}
+	// audioData := []byte("fake audio data") // TODO Phase 8 Step 12
+	// ttsStreamer := &mockTTS{data: audioData}
 
 	handler := &HTTPHandler{
 		Store:     store,
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		TTS:       ttsStreamer,
 		AudioDir:  tmpDir,
 		ServerURL: "http://localhost:8080",
 	}
@@ -382,30 +374,32 @@ func TestHTTPHandler_AudioFileGeneration(t *testing.T) {
 	var resp httpResponse
 	json.NewDecoder(w.Body).Decode(&resp)
 
-	// Should have audio URL
-	if resp.AudioURL == nil {
-		t.Fatal("Response AudioURL is nil")
+	// TODO Phase 8 Step 12: Re-enable audio file generation tests
+	// For now, skip audio URL check since TTS not integrated
+	if resp.AudioURL != nil {
+		t.Errorf("Response AudioURL = %q, want nil (TTS not yet integrated)", *resp.AudioURL)
 	}
+	return // Skip rest of test until Phase 8 Step 12
 
-	// Extract filename from URL
-	parts := strings.Split(*resp.AudioURL, "/")
-	filename := parts[len(parts)-1]
-
-	// Verify file exists
-	audioFilePath := filepath.Join(tmpDir, filename)
-	if _, err := os.Stat(audioFilePath); os.IsNotExist(err) {
-		t.Errorf("Audio file %q does not exist", audioFilePath)
-	}
-
-	// Verify file content
-	content, err := os.ReadFile(audioFilePath)
-	if err != nil {
-		t.Fatalf("Failed to read audio file: %v", err)
-	}
-
-	if string(content) != string(audioData) {
-		t.Errorf("Audio file content = %q, want %q", content, audioData)
-	}
+	// Extract filename from URL (commented out until Step 12)
+	// parts := strings.Split(*resp.AudioURL, "/")
+	// filename := parts[len(parts)-1]
+	// 
+	// // Verify file exists
+	// audioFilePath := filepath.Join(tmpDir, filename)
+	// if _, err := os.Stat(audioFilePath); os.IsNotExist(err) {
+	// 	t.Errorf("Audio file %q does not exist", audioFilePath)
+	// }
+	// 
+	// // Verify file content
+	// content, err := os.ReadFile(audioFilePath)
+	// if err != nil {
+	// 	t.Fatalf("Failed to read audio file: %v", err)
+	// }
+	// 
+	// if string(content) != string(audioData) {
+	// 	t.Errorf("Audio file content = %q, want %q", content, audioData)
+	// }
 }
 
 func TestHTTPHandler_TouchUpdatesSession(t *testing.T) {
@@ -422,7 +416,6 @@ func TestHTTPHandler_TouchUpdatesSession(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	reqBody := httpRequest{NPC: "npc", SessionID: "s1", Message: "Test"}
@@ -456,7 +449,6 @@ func TestHTTPHandler_ContentType(t *testing.T) {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		TTS:      &mockTTS{},
 	}
 
 	reqBody := httpRequest{NPC: "npc", SessionID: "s1", Message: "Test"}
