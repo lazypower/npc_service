@@ -53,12 +53,17 @@ type RoutingConfig struct {
 	Models       map[string]ModelConfig `mapstructure:"models"`
 }
 
+type ExecutorConfig struct {
+	FallbackPolicy string `mapstructure:"fallback_policy"` // "selective" | "always" | "never"
+}
+
 type Config struct {
-	Server  ServerConfig  `mapstructure:"server"`
-	LLM     LLMConfig     `mapstructure:"llm"`
-	TTS     TTSConfig     `mapstructure:"tts"`
-	Context ContextConfig `mapstructure:"context"`
-	Routing RoutingConfig `mapstructure:"routing"`
+	Server   ServerConfig   `mapstructure:"server"`
+	LLM      LLMConfig      `mapstructure:"llm"`
+	TTS      TTSConfig      `mapstructure:"tts"`
+	Context  ContextConfig  `mapstructure:"context"`
+	Routing  RoutingConfig  `mapstructure:"routing"`
+	Executor ExecutorConfig `mapstructure:"executor"`
 }
 
 // Load reads the configuration from router.yaml

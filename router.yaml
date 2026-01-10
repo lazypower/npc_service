@@ -25,10 +25,13 @@ context:
   cleanup_interval_s: 30
   max_sessions: 512
 
+executor:
+  fallback_policy: "selective"  # Options: "selective", "always", "never"
+
 routing:
-  default_model: "qwen2.5:3b"
+  default_model: "qwen25-3b"
   models:
-    "qwen2.5:3b":
+    qwen25-3b:
       enabled: true
       endpoint: "http://localhost:11434/v1"
       timeout_ms: 8000

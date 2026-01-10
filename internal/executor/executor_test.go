@@ -405,3 +405,89 @@ func TestFallbackPolicySelective(t *testing.T) {
 		})
 	}
 }
+
+func TestFallbackPolicyAlways(t *testing.T) {
+	policy := NewAlwaysFallbackPolicy()
+
+	tests := []struct {
+		name           string
+		err            error
+		shouldFallback bool
+	}{
+		{"network error", brain.ErrNetwork, true},
+		{"timeout error", brain.ErrTimeout, true},
+		{"client error", brain.ErrClient, true},
+		{"server error", brain.ErrServer, true},
+		{"unknown error", errors.New("unknown"), true},
+		{"context canceled", context.Canceled, false}, // Never retry on cancellation
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := policy.ShouldFallback(tt.err)
+			if result != tt.shouldFallback {
+				t.Errorf("ShouldFallback(%v) = %v, want %v", tt.err, result, tt.shouldFallback)
+			}
+		})
+	}
+}
+
+func TestFallbackPolicyNever(t *testing.T) {
+	policy := NewNeverFallbackPolicy()
+
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"network error", brain.ErrNetwork},
+		{"timeout error", brain.ErrTimeout},
+		{"client error", brain.ErrClient},
+		{"server error", brain.ErrServer},
+		{"context canceled", context.Canceled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := policy.ShouldFallback(tt.err)
+			if result != false {
+				t.Errorf("ShouldFallback(%v) = %v, want false", tt.err, result)
+			}
+		})
+	}
+}
+
+func TestNewFallbackPolicy(t *testing.T) {
+	tests := []struct {
+		name        string
+		policyType  string
+		expectError bool
+	}{
+		{"selective policy", "selective", false},
+		{"always policy", "always", false},
+		{"never policy", "never", false},
+		{"empty defaults to selective", "", false},
+		{"invalid policy", "invalid", true},
+		{"unknown policy", "foobar", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy, err := NewFallbackPolicy(tt.policyType)
+			if tt.expectError {
+				if err == nil {
+					t.Errorf("NewFallbackPolicy(%q) expected error, got nil", tt.policyType)
+				}
+				if policy != nil {
+					t.Errorf("NewFallbackPolicy(%q) expected nil policy on error, got %v", tt.policyType, policy)
+				}
+			} else {
+				if err != nil {
+					t.Errorf("NewFallbackPolicy(%q) unexpected error: %v", tt.policyType, err)
+				}
+				if policy == nil {
+					t.Errorf("NewFallbackPolicy(%q) expected policy, got nil", tt.policyType)
+				}
+			}
+		})
+	}
+}

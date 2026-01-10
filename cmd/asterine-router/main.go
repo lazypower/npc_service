@@ -59,9 +59,12 @@ func main() {
 
 	// Initialize executor
 	brainFactory := executor.NewHTTPBrainFactory()
-	policy := executor.NewSelectiveFallbackPolicy()
+	policy, err := executor.NewFallbackPolicy(cfg.Executor.FallbackPolicy)
+	if err != nil {
+		log.Fatalf("Failed to initialize fallback policy: %v", err)
+	}
 	exec := executor.New(brainFactory, policy)
-	log.Printf("Executor initialized with selective fallback policy")
+	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
 	// Initialize TTS
 	ttsStreamer := tts.New(cfg.TTS)
