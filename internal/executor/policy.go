@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log"
 
-	"npc_service/internal/brain"
+	"npc_service/internal/llm/ollama"
 )
 
 // FallbackPolicy determines which errors should trigger fallback to next model
@@ -24,15 +24,14 @@ func NewSelectiveFallbackPolicy() FallbackPolicy {
 
 func (p *selectiveFallbackPolicy) ShouldFallback(err error) bool {
 	// Fallback on known retryable errors
-	if errors.Is(err, brain.ErrNetwork) ||
-		errors.Is(err, brain.ErrTimeout) ||
-		errors.Is(err, brain.ErrRateLimited) ||
-		errors.Is(err, brain.ErrServer) {
+	if errors.Is(err, ollama.ErrNetwork) ||
+		errors.Is(err, ollama.ErrTimeout) ||
+		errors.Is(err, ollama.ErrServer) {
 		return true
 	}
 
-	// Don't fallback on client errors (bad request, auth, etc.)
-	if errors.Is(err, brain.ErrClient) {
+	// Don't fallback on model missing (client-level error)
+	if errors.Is(err, ollama.ErrModelMissing) {
 		return false
 	}
 

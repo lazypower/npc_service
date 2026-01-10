@@ -27,29 +27,17 @@ func TestLoad_ValidConfig(t *testing.T) {
 		t.Errorf("Server.WriteTimeoutMs = %d, want 12000", cfg.Server.WriteTimeoutMs)
 	}
 
-	// Verify LLM config
-	if cfg.LLM.Endpoint != "http://test-llm:11434/v1" {
-		t.Errorf("LLM.Endpoint = %q, want %q", cfg.LLM.Endpoint, "http://test-llm:11434/v1")
+	// Verify LLM config (new Ollama-based config)
+	if cfg.LLM.OllamaEndpoint != "http://test-ollama:11434" {
+		t.Errorf("LLM.OllamaEndpoint = %q, want %q", cfg.LLM.OllamaEndpoint, "http://test-ollama:11434")
 	}
 
-	if cfg.LLM.Model != "test-model" {
-		t.Errorf("LLM.Model = %q, want %q", cfg.LLM.Model, "test-model")
+	if cfg.LLM.QueueSize != 15 {
+		t.Errorf("LLM.QueueSize = %d, want 15", cfg.LLM.QueueSize)
 	}
 
-	if cfg.LLM.TimeoutMs != 9000 {
-		t.Errorf("LLM.TimeoutMs = %d, want 9000", cfg.LLM.TimeoutMs)
-	}
-
-	if cfg.LLM.MaxPersonaTokens != 3000 {
-		t.Errorf("LLM.MaxPersonaTokens = %d, want 3000", cfg.LLM.MaxPersonaTokens)
-	}
-
-	if cfg.LLM.MaxContextTokens != 2000 {
-		t.Errorf("LLM.MaxContextTokens = %d, want 2000", cfg.LLM.MaxContextTokens)
-	}
-
-	if cfg.LLM.SystemPrompt != "Test system prompt" {
-		t.Errorf("LLM.SystemPrompt = %q, want %q", cfg.LLM.SystemPrompt, "Test system prompt")
+	if cfg.LLM.TimeoutMs != 25000 {
+		t.Errorf("LLM.TimeoutMs = %d, want 25000", cfg.LLM.TimeoutMs)
 	}
 
 	// Verify TTS config
@@ -153,23 +141,20 @@ server:
 		t.Errorf("Server.Port = %d, want 8080", cfg.Server.Port)
 	}
 
-	if cfg.LLM.Endpoint != "" {
-		t.Errorf("LLM.Endpoint = %q, want empty (not in partial config)", cfg.LLM.Endpoint)
+	if cfg.LLM.OllamaEndpoint != "" {
+		t.Errorf("LLM.OllamaEndpoint = %q, want empty (not in partial config)", cfg.LLM.OllamaEndpoint)
 	}
 }
 
-func TestLoad_MultilineSystemPrompt(t *testing.T) {
-	tmpFile := filepath.Join(t.TempDir(), "multiline.yaml")
+func TestLoad_LLMConfigDefaults(t *testing.T) {
+	tmpFile := filepath.Join(t.TempDir(), "llm_defaults.yaml")
 
-	multilineYAML := `
+	llmYAML := `
 llm:
-  system_prompt: |
-    Line one
-    Line two
-    Line three
+  ollama_endpoint: "http://custom-ollama:11434"
 `
 
-	if err := os.WriteFile(tmpFile, []byte(multilineYAML), 0644); err != nil {
+	if err := os.WriteFile(tmpFile, []byte(llmYAML), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -178,9 +163,13 @@ llm:
 		t.Fatalf("Load() error = %v, want nil", err)
 	}
 
-	expectedPrompt := "Line one\nLine two\nLine three\n"
-	if cfg.LLM.SystemPrompt != expectedPrompt {
-		t.Errorf("SystemPrompt = %q, want %q", cfg.LLM.SystemPrompt, expectedPrompt)
+	if cfg.LLM.OllamaEndpoint != "http://custom-ollama:11434" {
+		t.Errorf("OllamaEndpoint = %q, want %q", cfg.LLM.OllamaEndpoint, "http://custom-ollama:11434")
+	}
+
+	// Other fields should be zero values when not specified
+	if cfg.LLM.QueueSize != 0 {
+		t.Errorf("QueueSize = %d, want 0 (zero value)", cfg.LLM.QueueSize)
 	}
 }
 
@@ -237,12 +226,9 @@ server:
   write_timeout_ms: 10000
 
 llm:
-  endpoint: "http://localhost:11434/v1"
-  model: "model"
+  ollama_endpoint: "http://localhost:11434"
+  queue_size: 10
   timeout_ms: 8000
-  max_persona_tokens: 2048
-  max_context_tokens: 1024
-  system_prompt: "prompt"
 
 tts:
   enabled: true
@@ -271,8 +257,12 @@ context:
 		t.Errorf("int field: Port = %d, want 8080", cfg.Server.Port)
 	}
 
-	if cfg.LLM.Endpoint != "http://localhost:11434/v1" {
-		t.Errorf("string field: Endpoint = %q, want %q", cfg.LLM.Endpoint, "http://localhost:11434/v1")
+	if cfg.LLM.OllamaEndpoint != "http://localhost:11434" {
+		t.Errorf("string field: OllamaEndpoint = %q, want %q", cfg.LLM.OllamaEndpoint, "http://localhost:11434")
+	}
+
+	if cfg.LLM.QueueSize != 10 {
+		t.Errorf("int field: QueueSize = %d, want 10", cfg.LLM.QueueSize)
 	}
 
 	if cfg.TTS.Enabled != true {

@@ -3,35 +3,13 @@ package transport
 import (
 	"context"
 	"net/http/httptest"
-	"npc_service/internal/brain"
 	"npc_service/internal/contextstore"
-	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"strings"
 	"testing"
 
 	"github.com/gorilla/websocket"
 )
-
-// Mock brain for multiple deltas
-type multiDeltaBrain struct {
-	deltas []string
-}
-
-func (m *multiDeltaBrain) Generate(
-	ctx context.Context,
-	persona registry.Persona,
-	session npc.SessionContext,
-	userMessage string,
-	cb brain.DeltaCallback,
-) error {
-	for _, delta := range m.deltas {
-		if err := cb(delta); err != nil {
-			return err
-		}
-	}
-	return nil
-}
 
 func setupWSTestServer(handler *WSHandler) (*httptest.Server, string) {
 	server := httptest.NewServer(handler)

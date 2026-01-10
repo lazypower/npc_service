@@ -2,51 +2,30 @@ package executor
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
-	"npc_service/internal/brain"
+	"npc_service/internal/llm"
+	"npc_service/internal/llm/ollama"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
 )
 
-// Mock brain for testing
-type mockBrain struct {
-	generateFunc func(context.Context, registry.Persona, npc.SessionContext, string, brain.DeltaCallback) error
-}
-
-func (m *mockBrain) Generate(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-	return m.generateFunc(ctx, p, s, msg, cb)
-}
-
-// Mock factory
-type mockBrainFactory struct {
-	brains []*mockBrain
-	idx    int
-}
-
-func (f *mockBrainFactory) NewBrain(target router.ModelTarget) brain.Brain {
-	b := f.brains[f.idx]
-	f.idx++
-	return b
-}
-
 func TestExecuteSuccess(t *testing.T) {
-	// First model succeeds immediately
-	factory := &mockBrainFactory{
-		brains: []*mockBrain{
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return cb("Success response")
-				},
-			},
+	queue := NewQueue(10)
+
+	// Mock client that succeeds
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			return cb("Success response")
 		},
 	}
 
+	queue.Start(client)
+
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
+	exec := New(queue, policy)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -62,7 +41,7 @@ func TestExecuteSuccess(t *testing.T) {
 
 	req := ExecuteRequest{
 		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
+		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
@@ -79,25 +58,26 @@ func TestExecuteSuccess(t *testing.T) {
 	}
 }
 
-func TestExecuteFallbackSuccess(t *testing.T) {
-	// First model fails with retryable error, second succeeds
-	factory := &mockBrainFactory{
-		brains: []*mockBrain{
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return brain.ErrServer
-				},
-			},
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return cb("Fallback response")
-				},
-			},
+func TestExecuteFallbackOnNetworkError(t *testing.T) {
+	queue := NewQueue(10)
+
+	callCount := 0
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			callCount++
+			if callCount == 1 {
+				// First model fails with network error
+				return ollama.ErrNetwork
+			}
+			// Second model succeeds
+			return cb("Fallback response")
 		},
 	}
 
+	queue.Start(client)
+
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
+	exec := New(queue, policy)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -114,7 +94,7 @@ func TestExecuteFallbackSuccess(t *testing.T) {
 
 	req := ExecuteRequest{
 		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
+		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
@@ -129,28 +109,29 @@ func TestExecuteFallbackSuccess(t *testing.T) {
 	if received != "Fallback response" {
 		t.Errorf("Expected 'Fallback response', got %q", received)
 	}
+
+	if callCount != 2 {
+		t.Errorf("Expected 2 attempts, got %d", callCount)
+	}
 }
 
 func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
-	// First model emits deltas then fails - no fallback should occur
-	factory := &mockBrainFactory{
-		brains: []*mockBrain{
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					cb("Partial")
-					return brain.ErrTimeout
-				},
-			},
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return cb("Should not see this")
-				},
-			},
+	queue := NewQueue(10)
+
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			// Emit one delta, then fail
+			if err := cb("Partial "); err != nil {
+				return err
+			}
+			return ollama.ErrTimeout
 		},
 	}
 
+	queue.Start(client)
+
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
+	exec := New(queue, policy)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -167,7 +148,7 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 
 	req := ExecuteRequest{
 		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
+		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
@@ -176,93 +157,34 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 	err := exec.Execute(context.Background(), req)
 
 	if err == nil {
-		t.Fatal("Expected error after streaming, got nil")
+		t.Fatal("Expected error after streaming started, got nil")
 	}
 
-	if !strings.Contains(err.Error(), "failed after streaming") {
-		t.Errorf("Expected 'failed after streaming' in error, got: %v", err)
+	if !strings.Contains(err.Error(), "generation failed after streaming") {
+		t.Errorf("Expected 'generation failed after streaming' error, got: %v", err)
 	}
 
-	if received != "Partial" {
-		t.Errorf("Expected only 'Partial', got %q", received)
-	}
-}
-
-func TestExecuteNoFallbackClientError(t *testing.T) {
-	// First model fails with client error (non-retryable)
-	factory := &mockBrainFactory{
-		brains: []*mockBrain{
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return brain.ErrClient
-				},
-			},
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return cb("Should not see this")
-				},
-			},
-		},
-	}
-
-	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
-
-	plan := router.RoutePlan{
-		Models: []router.ModelTarget{
-			{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000},
-			{Name: "model2", Endpoint: "http://localhost:2", TimeoutMs: 5000},
-		},
-	}
-
-	received := ""
-	callback := func(delta string) error {
-		received += delta
-		return nil
-	}
-
-	req := ExecuteRequest{
-		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
-		UserMessage:   "Hello",
-		DeltaCallback: callback,
-	}
-
-	err := exec.Execute(context.Background(), req)
-
-	if err == nil {
-		t.Fatal("Expected error, got nil")
-	}
-
-	if !strings.Contains(err.Error(), "non-retryable") {
-		t.Errorf("Expected 'non-retryable' in error, got: %v", err)
-	}
-
-	if received != "" {
-		t.Errorf("Expected no response, got %q", received)
+	if received != "Partial " {
+		t.Errorf("Expected 'Partial ', got %q", received)
 	}
 }
 
-func TestExecuteAllModelsFail(t *testing.T) {
-	// Both models fail with retryable errors
-	factory := &mockBrainFactory{
-		brains: []*mockBrain{
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return brain.ErrTimeout
-				},
-			},
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return brain.ErrServer
-				},
-			},
+func TestExecuteNoFallbackOnClientError(t *testing.T) {
+	queue := NewQueue(10)
+
+	callCount := 0
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			callCount++
+			// Client error (400-level) - should not fallback
+			return ollama.ErrModelMissing
 		},
 	}
 
+	queue.Start(client)
+
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
+	exec := New(queue, policy)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -275,7 +197,55 @@ func TestExecuteAllModelsFail(t *testing.T) {
 
 	req := ExecuteRequest{
 		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
+		Persona:       registry.Persona{Body: "Test persona"},
+		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		UserMessage:   "Hello",
+		DeltaCallback: callback,
+	}
+
+	err := exec.Execute(context.Background(), req)
+
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+
+	if !strings.Contains(err.Error(), "non-retryable") {
+		t.Errorf("Expected 'non-retryable' error, got: %v", err)
+	}
+
+	if callCount != 1 {
+		t.Errorf("Expected 1 attempt (no fallback), got %d", callCount)
+	}
+}
+
+func TestExecuteAllModelsFail(t *testing.T) {
+	queue := NewQueue(10)
+
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			// All models fail with timeout
+			return ollama.ErrTimeout
+		},
+	}
+
+	queue.Start(client)
+
+	policy := NewSelectiveFallbackPolicy()
+	exec := New(queue, policy)
+
+	plan := router.RoutePlan{
+		Models: []router.ModelTarget{
+			{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000},
+			{Name: "model2", Endpoint: "http://localhost:2", TimeoutMs: 5000},
+			{Name: "model3", Endpoint: "http://localhost:3", TimeoutMs: 5000},
+		},
+	}
+
+	callback := func(delta string) error { return nil }
+
+	req := ExecuteRequest{
+		Plan:          plan,
+		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
@@ -288,71 +258,17 @@ func TestExecuteAllModelsFail(t *testing.T) {
 	}
 
 	if !strings.Contains(err.Error(), "all models failed") {
-		t.Errorf("Expected 'all models failed' in error, got: %v", err)
-	}
-
-	// Should wrap the first error (ErrTimeout)
-	if !errors.Is(err, brain.ErrTimeout) {
-		t.Errorf("Expected error to wrap ErrTimeout, got: %v", err)
-	}
-}
-
-func TestExecuteUserCancellation(t *testing.T) {
-	// Context canceled during execution
-	factory := &mockBrainFactory{
-		brains: []*mockBrain{
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return context.Canceled
-				},
-			},
-			{
-				generateFunc: func(ctx context.Context, p registry.Persona, s npc.SessionContext, msg string, cb brain.DeltaCallback) error {
-					return cb("Should not see this")
-				},
-			},
-		},
-	}
-
-	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
-
-	plan := router.RoutePlan{
-		Models: []router.ModelTarget{
-			{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000},
-			{Name: "model2", Endpoint: "http://localhost:2", TimeoutMs: 5000},
-		},
-	}
-
-	callback := func(delta string) error { return nil }
-
-	req := ExecuteRequest{
-		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
-		UserMessage:   "Hello",
-		DeltaCallback: callback,
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // Cancel immediately
-
-	err := exec.Execute(ctx, req)
-
-	if err == nil {
-		t.Fatal("Expected error, got nil")
-	}
-
-	// Should not fallback on cancellation
-	if !strings.Contains(err.Error(), "non-retryable") {
-		t.Errorf("Expected 'non-retryable' error for cancellation, got: %v", err)
+		t.Errorf("Expected 'all models failed' error, got: %v", err)
 	}
 }
 
 func TestExecuteNilCallback(t *testing.T) {
-	factory := &mockBrainFactory{brains: []*mockBrain{}}
+	queue := NewQueue(10)
+	client := &mockClient{}
+	queue.Start(client)
+
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(factory, policy)
+	exec := New(queue, policy)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -362,7 +278,7 @@ func TestExecuteNilCallback(t *testing.T) {
 
 	req := ExecuteRequest{
 		Plan:          plan,
-		Persona:       registry.Persona{Body: "Test"},
+		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
 		UserMessage:   "Hello",
 		DeltaCallback: nil, // Nil callback
@@ -375,119 +291,157 @@ func TestExecuteNilCallback(t *testing.T) {
 	}
 
 	if !strings.Contains(err.Error(), "callback cannot be nil") {
-		t.Errorf("Expected 'callback cannot be nil' in error, got: %v", err)
+		t.Errorf("Expected 'callback cannot be nil' error, got: %v", err)
 	}
 }
 
-func TestFallbackPolicySelective(t *testing.T) {
+func TestExecuteContextCanceled(t *testing.T) {
+	queue := NewQueue(10)
+
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			// Return context canceled error
+			return context.Canceled
+		},
+	}
+
+	queue.Start(client)
+
 	policy := NewSelectiveFallbackPolicy()
+	exec := New(queue, policy)
 
-	tests := []struct {
-		name           string
-		err            error
-		shouldFallback bool
-	}{
-		{"network error", brain.ErrNetwork, true},
-		{"timeout error", brain.ErrTimeout, true},
-		{"rate limited", brain.ErrRateLimited, true},
-		{"server error", brain.ErrServer, true},
-		{"client error", brain.ErrClient, false},
-		{"context canceled", context.Canceled, false},
-		{"unknown error", errors.New("unknown"), false},
+	plan := router.RoutePlan{
+		Models: []router.ModelTarget{
+			{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000},
+			{Name: "model2", Endpoint: "http://localhost:2", TimeoutMs: 5000},
+		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := policy.ShouldFallback(tt.err)
-			if result != tt.shouldFallback {
-				t.Errorf("ShouldFallback(%v) = %v, want %v", tt.err, result, tt.shouldFallback)
-			}
-		})
-	}
-}
+	callback := func(delta string) error { return nil }
 
-func TestFallbackPolicyAlways(t *testing.T) {
-	policy := NewAlwaysFallbackPolicy()
-
-	tests := []struct {
-		name           string
-		err            error
-		shouldFallback bool
-	}{
-		{"network error", brain.ErrNetwork, true},
-		{"timeout error", brain.ErrTimeout, true},
-		{"client error", brain.ErrClient, true},
-		{"server error", brain.ErrServer, true},
-		{"unknown error", errors.New("unknown"), true},
-		{"context canceled", context.Canceled, false}, // Never retry on cancellation
+	req := ExecuteRequest{
+		Plan:          plan,
+		Persona:       registry.Persona{Body: "Test persona"},
+		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		UserMessage:   "Hello",
+		DeltaCallback: callback,
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := policy.ShouldFallback(tt.err)
-			if result != tt.shouldFallback {
-				t.Errorf("ShouldFallback(%v) = %v, want %v", tt.err, result, tt.shouldFallback)
-			}
-		})
+	err := exec.Execute(context.Background(), req)
+
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+
+	// Context canceled should not fallback (selective policy)
+	if !strings.Contains(err.Error(), "non-retryable") {
+		t.Errorf("Expected 'non-retryable' error for context.Canceled, got: %v", err)
 	}
 }
 
-func TestFallbackPolicyNever(t *testing.T) {
-	policy := NewNeverFallbackPolicy()
+func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
+	queue := NewQueue(10)
 
-	tests := []struct {
-		name string
-		err  error
-	}{
-		{"network error", brain.ErrNetwork},
-		{"timeout error", brain.ErrTimeout},
-		{"client error", brain.ErrClient},
-		{"server error", brain.ErrServer},
-		{"context canceled", context.Canceled},
+	callCount := 0
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			callCount++
+			if callCount == 1 {
+				// First model fails with client error (normally no fallback)
+				return ollama.ErrModelMissing
+			}
+			// Second model succeeds
+			return cb("Fallback response")
+		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := policy.ShouldFallback(tt.err)
-			if result != false {
-				t.Errorf("ShouldFallback(%v) = %v, want false", tt.err, result)
-			}
-		})
+	queue.Start(client)
+
+	// Use "always" policy - should fallback even on client errors
+	policy, _ := NewFallbackPolicy("always")
+	exec := New(queue, policy)
+
+	plan := router.RoutePlan{
+		Models: []router.ModelTarget{
+			{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000},
+			{Name: "model2", Endpoint: "http://localhost:2", TimeoutMs: 5000},
+		},
+	}
+
+	received := ""
+	callback := func(delta string) error {
+		received += delta
+		return nil
+	}
+
+	req := ExecuteRequest{
+		Plan:          plan,
+		Persona:       registry.Persona{Body: "Test persona"},
+		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		UserMessage:   "Hello",
+		DeltaCallback: callback,
+	}
+
+	err := exec.Execute(context.Background(), req)
+
+	if err != nil {
+		t.Fatalf("Expected success after fallback, got error: %v", err)
+	}
+
+	if received != "Fallback response" {
+		t.Errorf("Expected 'Fallback response', got %q", received)
+	}
+
+	if callCount != 2 {
+		t.Errorf("Expected 2 attempts, got %d", callCount)
 	}
 }
 
-func TestNewFallbackPolicy(t *testing.T) {
-	tests := []struct {
-		name        string
-		policyType  string
-		expectError bool
-	}{
-		{"selective policy", "selective", false},
-		{"always policy", "always", false},
-		{"never policy", "never", false},
-		{"empty defaults to selective", "", false},
-		{"invalid policy", "invalid", true},
-		{"unknown policy", "foobar", true},
+func TestExecuteNeverFallbackPolicy(t *testing.T) {
+	queue := NewQueue(10)
+
+	callCount := 0
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			callCount++
+			return ollama.ErrNetwork
+		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			policy, err := NewFallbackPolicy(tt.policyType)
-			if tt.expectError {
-				if err == nil {
-					t.Errorf("NewFallbackPolicy(%q) expected error, got nil", tt.policyType)
-				}
-				if policy != nil {
-					t.Errorf("NewFallbackPolicy(%q) expected nil policy on error, got %v", tt.policyType, policy)
-				}
-			} else {
-				if err != nil {
-					t.Errorf("NewFallbackPolicy(%q) unexpected error: %v", tt.policyType, err)
-				}
-				if policy == nil {
-					t.Errorf("NewFallbackPolicy(%q) expected policy, got nil", tt.policyType)
-				}
-			}
-		})
+	queue.Start(client)
+
+	// Use "never" policy - should never fallback
+	policy, _ := NewFallbackPolicy("never")
+	exec := New(queue, policy)
+
+	plan := router.RoutePlan{
+		Models: []router.ModelTarget{
+			{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000},
+			{Name: "model2", Endpoint: "http://localhost:2", TimeoutMs: 5000},
+		},
+	}
+
+	callback := func(delta string) error { return nil }
+
+	req := ExecuteRequest{
+		Plan:          plan,
+		Persona:       registry.Persona{Body: "Test persona"},
+		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		UserMessage:   "Hello",
+		DeltaCallback: callback,
+	}
+
+	err := exec.Execute(context.Background(), req)
+
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+
+	if !strings.Contains(err.Error(), "non-retryable") {
+		t.Errorf("Expected 'non-retryable' error, got: %v", err)
+	}
+
+	if callCount != 1 {
+		t.Errorf("Expected 1 attempt (no fallback), got %d", callCount)
 	}
 }

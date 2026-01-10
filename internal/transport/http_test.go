@@ -7,9 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"npc_service/internal/brain"
 	"npc_service/internal/contextstore"
-	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/tts"
 	"os"
@@ -17,28 +15,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// Mock Brain
-type mockBrain struct {
-	response string
-	err      error
-}
-
-func (m *mockBrain) Generate(
-	ctx context.Context,
-	persona registry.Persona,
-	session npc.SessionContext,
-	userMessage string,
-	cb brain.DeltaCallback,
-) error {
-	if m.err != nil {
-		return m.err
-	}
-	if m.response != "" {
-		cb(m.response)
-	}
-	return nil
-}
 
 // Mock TTS
 type mockTTS struct {

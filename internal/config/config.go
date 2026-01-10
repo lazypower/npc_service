@@ -17,12 +17,9 @@ type ServerConfig struct {
 }
 
 type LLMConfig struct {
-	Endpoint         string `mapstructure:"endpoint"`
-	Model            string `mapstructure:"model"`
-	TimeoutMs        int    `mapstructure:"timeout_ms"`
-	MaxPersonaTokens int    `mapstructure:"max_persona_tokens"`
-	MaxContextTokens int    `mapstructure:"max_context_tokens"`
-	SystemPrompt     string `mapstructure:"system_prompt"`
+	OllamaEndpoint string `mapstructure:"ollama_endpoint"`
+	QueueSize      int    `mapstructure:"queue_size"`
+	TimeoutMs      int    `mapstructure:"timeout_ms"`
 }
 
 type TTSConfig struct {

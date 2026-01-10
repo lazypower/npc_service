@@ -6,7 +6,7 @@ import (
 	"log"
 	"sync/atomic"
 
-	"npc_service/internal/brain"
+	"npc_service/internal/llm"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
@@ -23,19 +23,19 @@ type ExecuteRequest struct {
 	Persona       registry.Persona
 	Session       npc.SessionContext
 	UserMessage   string
-	DeltaCallback brain.DeltaCallback
+	DeltaCallback llm.DeltaCallback
 }
 
 type executor struct {
-	brainFactory BrainFactory
-	policy       FallbackPolicy
+	queue  *LLMQueue
+	policy FallbackPolicy
 }
 
-// New creates a new Executor with the given factory and policy
-func New(factory BrainFactory, policy FallbackPolicy) Executor {
+// New creates a new Executor with the given queue and policy
+func New(queue *LLMQueue, policy FallbackPolicy) Executor {
 	return &executor{
-		brainFactory: factory,
-		policy:       policy,
+		queue:  queue,
+		policy: policy,
 	}
 }
 
@@ -59,9 +59,27 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 
 	// Try each model in the plan
 	for i, target := range req.Plan.Models {
-		b := e.brainFactory.NewBrain(target)
+		// Build prompt (simplified for now - production would use persona + context)
+		prompt := buildPrompt(req.Persona, req.Session, req.UserMessage)
 
-		err := b.Generate(ctx, req.Persona, req.Session, req.UserMessage, wrappedCallback)
+		// Create LLM request
+		llmReq := llm.GenerateRequest{
+			Ctx:     ctx,
+			Persona: req.Persona,
+			Session: req.Session,
+			Target:  target,
+			Prompt:  prompt,
+		}
+
+		// Create task
+		task := &LLMTask{
+			Req:      llmReq,
+			Callback: wrappedCallback,
+			ResultCh: make(chan error, 1),
+		}
+
+		// Enqueue and wait for result
+		err := e.queue.Enqueue(task)
 
 		if err == nil {
 			return nil // Success
@@ -96,4 +114,25 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 
 	// Should never reach here
 	return firstErr
+}
+
+// buildPrompt constructs the full LLM prompt from persona, session, and user message
+// STUB: Production implementation would handle token budgets, context truncation, etc.
+func buildPrompt(persona registry.Persona, session npc.SessionContext, userMessage string) string {
+	// Simple prompt construction for now
+	prompt := persona.Body + "\n\n"
+
+	// Add recent turns (if any)
+	for _, turn := range session.RecentTurns {
+		role := "User"
+		if turn.Role == "npc" {
+			role = "Assistant"
+		}
+		prompt += fmt.Sprintf("%s: %s\n", role, turn.Text)
+	}
+
+	// Add current user message
+	prompt += fmt.Sprintf("User: %s\nAssistant:", userMessage)
+
+	return prompt
 }

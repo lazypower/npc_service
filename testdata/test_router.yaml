@@ -4,12 +4,9 @@ server:
   write_timeout_ms: 12000
 
 llm:
-  endpoint: "http://test-llm:11434/v1"
-  model: "test-model"
-  timeout_ms: 9000
-  max_persona_tokens: 3000
-  max_context_tokens: 2000
-  system_prompt: "Test system prompt"
+  ollama_endpoint: "http://test-ollama:11434"
+  queue_size: 15
+  timeout_ms: 25000
 
 tts:
   enabled: false

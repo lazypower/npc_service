@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"npc_service/internal/config"
 	"npc_service/internal/contextstore"
 	"npc_service/internal/executor"
+	"npc_service/internal/llm"
+	"npc_service/internal/llm/ollama"
+	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
 	"npc_service/internal/transport"
@@ -57,13 +61,40 @@ func main() {
 	}
 	log.Printf("Router initialized (default model: %s)", routerCfg.DefaultModel)
 
+	// Initialize Ollama client
+	ollamaClient := ollama.NewClient(ollama.Config{
+		Endpoint:  cfg.LLM.OllamaEndpoint,
+		TimeoutMS: cfg.LLM.TimeoutMs,
+	})
+
+	// Soft health check for Ollama (warn but don't fail startup)
+	testCtx, testCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer testCancel()
+	testReq := llm.GenerateRequest{
+		Ctx:     testCtx,
+		Persona: registry.Persona{ID: "_health_check_", Body: "test"},
+		Session: npc.SessionContext{},
+		Target:  router.ModelTarget{Name: "test", Endpoint: cfg.LLM.OllamaEndpoint},
+		Prompt:  "test",
+	}
+	testErr := ollamaClient.Generate(testReq, func(string) error { return nil })
+	if testErr != nil {
+		log.Printf("WARNING: Ollama health check failed: %v (service will start anyway)", testErr)
+	} else {
+		log.Printf("Ollama client initialized (endpoint: %s)", cfg.LLM.OllamaEndpoint)
+	}
+
+	// Initialize LLM queue
+	queue := executor.NewQueue(cfg.LLM.QueueSize)
+	queue.Start(ollamaClient)
+	log.Printf("LLM queue started (size: %d)", cfg.LLM.QueueSize)
+
 	// Initialize executor
-	brainFactory := executor.NewHTTPBrainFactory()
 	policy, err := executor.NewFallbackPolicy(cfg.Executor.FallbackPolicy)
 	if err != nil {
 		log.Fatalf("Failed to initialize fallback policy: %v", err)
 	}
-	exec := executor.New(brainFactory, policy)
+	exec := executor.New(queue, policy)
 	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
 	// Initialize TTS
