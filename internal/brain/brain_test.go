@@ -2,6 +2,7 @@ package brain
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"npc_service/internal/config"
@@ -393,27 +394,6 @@ data: [DONE]
 	}
 }
 
-func TestSendFallback(t *testing.T) {
-	cfg := config.LLMConfig{}
-	brain := New(cfg).(*llmBrain)
-
-	var received string
-	callback := func(delta string) error {
-		received = delta
-		return nil
-	}
-
-	err := brain.sendFallback(callback)
-	if err != nil {
-		t.Fatalf("sendFallback() error = %v, want nil", err)
-	}
-
-	expectedFallback := "_[The NPC stares at you blankly, lost in thought.]_"
-	if received != expectedFallback {
-		t.Errorf("Fallback = %q, want %q", received, expectedFallback)
-	}
-}
-
 func TestGenerate_Success(t *testing.T) {
 	// Mock LLM server
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -465,9 +445,9 @@ data: [DONE]
 }
 
 func TestGenerate_Timeout(t *testing.T) {
-	// Mock LLM server that delays
+	// Mock LLM server that's slow
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond) // Delay longer than timeout
+		time.Sleep(200 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -479,23 +459,17 @@ func TestGenerate_Timeout(t *testing.T) {
 
 	brain := New(cfg)
 
-	var received string
-	callback := func(delta string) error {
-		received = delta
-		return nil
-	}
+	callback := func(delta string) error { return nil }
 
 	err := brain.Generate(context.Background(), registry.Persona{}, npc.SessionContext{}, "Test", callback)
 
-	// Should not error (fallback is sent)
-	if err != nil {
-		t.Fatalf("Generate() with timeout error = %v, want nil (fallback)", err)
+	// Should return timeout error
+	if err == nil {
+		t.Fatal("Expected timeout error, got nil")
 	}
 
-	// Should receive fallback
-	expectedFallback := "_[The NPC stares at you blankly, lost in thought.]_"
-	if received != expectedFallback {
-		t.Errorf("Received = %q, want fallback %q", received, expectedFallback)
+	if !errors.Is(err, ErrTimeout) {
+		t.Errorf("Expected ErrTimeout, got %v", err)
 	}
 }
 
@@ -524,6 +498,7 @@ func TestGenerate_ServerError(t *testing.T) {
 }
 
 func TestGenerate_ContextCanceled(t *testing.T) {
+	// Mock LLM server
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(http.StatusOK)
@@ -540,17 +515,16 @@ func TestGenerate_ContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
 
-	var received string
-	callback := func(delta string) error {
-		received = delta
-		return nil
+	callback := func(delta string) error { return nil }
+
+	err := brain.Generate(ctx, registry.Persona{}, npc.SessionContext{}, "Test", callback)
+
+	// Should return cancellation error
+	if err == nil {
+		t.Fatal("Expected cancellation error, got nil")
 	}
 
-	brain.Generate(ctx, registry.Persona{}, npc.SessionContext{}, "Test", callback)
-
-	// Should trigger fallback (context canceled = network error)
-	expectedFallback := "_[The NPC stares at you blankly, lost in thought.]_"
-	if received != expectedFallback {
-		t.Errorf("Received = %q, want fallback", received)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Expected context.Canceled, got %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,20 @@ import (
 	"npc_service/internal/config"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
+)
+
+// Error sentinels for input validation and error categorization
+var (
+	// Input validation errors
+	ErrNilCallback  = errors.New("callback cannot be nil")
+	ErrEmptyMessage = errors.New("user message cannot be empty")
+
+	// Error categories for fallback policy
+	ErrNetwork     = errors.New("network error")
+	ErrTimeout     = errors.New("request timeout")
+	ErrRateLimited = errors.New("rate limited")
+	ErrServer      = errors.New("server error")
+	ErrClient      = errors.New("client error")
 )
 
 // DeltaCallback is called for each text chunk from the LLM
@@ -53,6 +68,15 @@ func New(cfg config.LLMConfig) Brain {
 	}
 }
 
+// NewWithClient creates a Brain with a custom HTTP client
+// This allows connection pooling across multiple brain instances
+func NewWithClient(cfg config.LLMConfig, client *http.Client) Brain {
+	return &llmBrain{
+		cfg:    cfg,
+		client: client,
+	}
+}
+
 // OpenAI-compatible chat completion request/response structures
 type chatMessage struct {
 	Role    string `json:"role"`
@@ -81,6 +105,14 @@ func (b *llmBrain) Generate(
 	userMessage string,
 	cb DeltaCallback,
 ) error {
+	// Validate inputs
+	if cb == nil {
+		return ErrNilCallback
+	}
+	if strings.TrimSpace(userMessage) == "" {
+		return ErrEmptyMessage
+	}
+
 	ctx, cancel := context.WithTimeout(parent, time.Duration(b.cfg.TimeoutMs)*time.Millisecond)
 	defer cancel()
 
@@ -111,13 +143,30 @@ func (b *llmBrain) Generate(
 	// Execute the request
 	resp, err := b.client.Do(req)
 	if err != nil {
-		// Timeout or connection error - return fallback
-		return b.sendFallback(cb)
+		// Check timeout vs cancellation vs network error
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%w: request timed out after %dms", ErrTimeout, b.cfg.TimeoutMs)
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return context.Canceled
+		}
+		// Network error
+		return fmt.Errorf("%w: %v", ErrNetwork, err)
 	}
 	defer resp.Body.Close()
 
+	// Categorize HTTP status errors
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("LLM returned status %d", resp.StatusCode)
+		switch {
+		case resp.StatusCode == 429:
+			return fmt.Errorf("%w: %s", ErrRateLimited, resp.Status)
+		case resp.StatusCode >= 500:
+			return fmt.Errorf("%w: %s", ErrServer, resp.Status)
+		case resp.StatusCode >= 400:
+			return fmt.Errorf("%w: %s", ErrClient, resp.Status)
+		default:
+			return fmt.Errorf("unexpected status %d", resp.StatusCode)
+		}
 	}
 
 	// Stream the response
@@ -241,6 +290,11 @@ func (b *llmBrain) truncateTurns(turns []npc.Turn) []npc.Turn {
 // streamResponse processes the SSE stream from the LLM
 func (b *llmBrain) streamResponse(body io.Reader, cb DeltaCallback) error {
 	scanner := bufio.NewScanner(body)
+	// Hardening: increase buffer size to handle large SSE lines
+	// Default is ~64KB; set max to 1MB
+	// TODO: make buffer size configurable if needed
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
 	for scanner.Scan() {
 		line := scanner.Text()
 
@@ -267,10 +321,4 @@ func (b *llmBrain) streamResponse(body io.Reader, cb DeltaCallback) error {
 	}
 
 	return scanner.Err()
-}
-
-// sendFallback sends a fallback response when LLM fails
-func (b *llmBrain) sendFallback(cb DeltaCallback) error {
-	fallback := "_[The NPC stares at you blankly, lost in thought.]_"
-	return cb(fallback)
 }
