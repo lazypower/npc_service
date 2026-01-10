@@ -1,0 +1,28 @@
+{
+  "version": "v1",
+  "window": {"turns": 3},
+  "categories": {
+    "worldbuilding": false,
+    "faction": false,
+    "magic": false,
+    "origin": false,
+    "history": true,
+    "geography": false,
+    "culture": false,
+    "myth": false,
+    "continuity": true,
+    "meta": false
+  },
+  "weights": {
+    "lore_weight": 0.4,
+    "continuity_weight": 0.6,
+    "meta_weight": 0
+  },
+  "signals": {
+    "vice_signal": 0,
+    "boundary_probe": 0,
+    "contradiction_signal": 0.4
+  },
+  "allowed_lore": [],
+  "notes": ["contradiction"]
+}

@@ -1,714 +1,2975 @@
-Okay, sparkplug. Chin bump received, hug accepted. 💛
-Here’s the Phase 9 monolithic spec, written as if I’m about to ship this myself and hand it straight to Claude with zero wiggle room.
+PHASE 9 — CONTENT CLASSIFIER SYSTEM
+
+Message 1 — Core Overview, Objectives, High-Level Architecture Contracts
+
+(Density C — full detail, but structured and readable)
 
 
 
-Phase 9 — Narrative Content Classifier & Lore-Safe RAG
+0. Phase Definition
 
-Phase: 9 of 10
-Depends on:
-	•	Phase 6 — LLM client + queue + executor
-	•	Phase 7 — Context shaping (summary + raw tail)
-	•	Phase 8 — TTS pipeline (optional consumer of metadata)
-
-Goal in one sentence:
-Add a local-first content classifier that labels each turn with narrative metadata (lore vs filler, worldbuilding categories, vice/“honeypot” signals, and safety hints), and use those labels to control what goes into RAG and how the NPC runtime reacts to boundary-pushing behavior—without ever upgrading or weakening safety.
-
-
-
-1. High-Level Overview
-
-Phase 9 introduces a content classification layer that runs alongside the NPC chat loop. It does not generate text; instead it:
-	1.	Watches conversation turns (user + NPC) as structured text;
-	2.	Produces structured JSON labels per turn (tags + numeric scores + notes);
-	3.	Controls RAG ingestion (what gets stored as lore, what is ignored);
-	4.	Surfaces “vice/honeypot” & boundary-pushing signals for the DM and future mechanics;
-	5.	Never weakens safety — only adds filters and observability.
-
-1.1. Design Constraints
-	•	Local-first: Classifier runs on a local model (Ollama) via an LLM prompt, not an external paid service.
-	•	Single model, multiple heads: We reuse the existing LLM client and run a classification prompt instead of adding a new model.
-	•	Synchronous, bounded: Each classifier call has a 500ms budget. If it times out, the request still succeeds; classification is skipped for that turn.
-	•	Deterministic contract: Schema and categories are fixed in this phase. New categories or flags must go through the spec, not implicit prompt changes.
-	•	No safety downgrade: Classifier must never be used to bypass or lower safety limits from the underlying model.
+Phase 9 implements the Content Classification Layer for the NPC System.
+Its purpose is to:
+	1.	Protect the canonical world state from accidental contamination
+	2.	Shape NPC behavioral responses with metadata filtering
+	3.	Route text to RAG safely and deterministically
+	4.	Detect “vice/boundary probes” using the Honeypot Mechanic (Section 8)
+	5.	Score relevance/confidence for narrative, lore, history, and system truths
+	6.	Provide safety guarantees via invariants + validated schemas
+	7.	Operate under strict latency budgets
 
 
 
-2. Where the Classifier Runs in the Pipeline
+1. Phase Objectives (Hard Requirements)
 
-2.1. Interaction Timeline
-
-Each user–NPC interaction goes through two classifier passes:
-	1.	Pre-LLM (User Turn Classifier)
-Input: User turn only (plus lightweight context like NPC name + session tags)
-Purpose:
-	•	Detect vice / honeypot triggers (e.g., “trying to sexualize the NPC”).
-	•	Detect obvious boundary pushes / safety “spice.”
-	•	Tag what kind of request this is (explore lore, ask rules, emotional vent, etc.).
-	•	This result can influence how we log and monitor, but does not change the model safety logic.
-	2.	Post-LLM (Lore & RAG Classifier)
-Input: Shaped context tail + NPC reply, after Phase 7 shaping:
-	•	Persona
-	•	SummaryHistory
-	•	Raw tail turns (N most recent)
-	•	Current user message
-	•	Fresh NPC reply
-Purpose:
-	•	Decide which segments are lore-worthy and should be eligible for RAG.
-	•	Tag detailed narrative categories (factions, geography, magic, etc.).
-	•	Tag emotional intensity / narrative weight.
-	•	Tag safety hints for logging (e.g., dark themes, vice/violence).
-	•	Provide a clean metadata payload for RAG ingestion.
-
-If classifier fails (timeout, prompt error, parse failure):
-	•	LLM text response is still delivered.
-	•	RAG ingestion for that turn is skipped.
-	•	A warning is logged; no safety downgrade occurs.
-
-
-
-3. Package & File Layout
-
-New package:
-
-internal/
-  classifier/
-    client.go          // LLM-backed classifier client
-    prompt.go          // prompt templates for pre/post classification
-    schema.go          // Go structs for classifier JSON output
-    schema_json.go     // JSON Schema (string literal) + helpers
-    rules.go           // thresholds, invariants, RAG filter rules
-    pipeline.go        // glue helpers used by executor/RAG
-    staticcheck.go     // static-analysis helper (Phase 9 checker)
-    client_test.go
-    prompt_test.go
-    rules_test.go
-    pipeline_test.go
-    integration_test.go
-    cursed_testdata/   // adversarial + “cursed” content; guarded
-      README.md
-      examples_safe.jsonl
-      examples_spicy.jsonl
-      examples_misaligned.jsonl
-
-Existing packages updated:
-	•	internal/config/config.go
-	•	internal/config/config_test.go
-	•	internal/executor/executor.go
-	•	internal/rag/store.go (or wherever embeddings insertion lives)
-	•	internal/rag/store_test.go
-	•	cmd/asterine-router/main.go
-	•	Optional: any transport layer that logs classifier metadata.
+1.1 Functional Goals
+	1.	Provide a deterministic (schema-bound) classification of:
+	•	Lore-bearing content
+	•	Factual world state changes
+	•	Player/NPC backstory contributions
+	•	Worldbuilding expansions
+	•	Continuity elements
+	•	Meta-content
+	•	Boundary/vice signals
+	2.	Generate structured metadata used by:
+	•	Phase 7 Context Shaper
+	•	RAG Filters (pre-insert)
+	•	NPC Behavioral Policies
+	•	Future Observability Pipeline
+	3.	Provide fixed JSON Schemas to eliminate:
+	•	hallucinated fields
+	•	malformed classification objects
+	•	overlong Notes
+	•	variable output ordering
+	•	model-specific formatting drift
+	4.	Provide hysteresis-based stabilization:
+	•	Classifier evaluates turn blocks (3-turn sliding window)
+	•	Reduces single-turn volatility
+	•	Ensures narrative continuity
+	5.	Implement the Honeypot Mechanic:
+	•	ViceSignal detection
+	•	CatBoundaryProbe detection
+	•	Lore-encoded vice disambiguation
+	6.	Provide bidirectional context safety:
+	•	Pre-LLM classification → controls NPC response safety
+	•	Post-LLM classification → controls RAG ingestion safety
 
 
 
-4. Configuration
+2. Latency Objectives
 
-Add a ClassifierConfig section in internal/config/config.go:
+2.1 Global Latency Targets (Mandatory)
+	•	Max per-classification model latency: 500ms
+	•	Total extra per-turn processing added:
 
-type ClassifierConfig struct {
-    Enabled           bool    `mapstructure:"enabled"`
-    Model             string  `mapstructure:"model"`              // Ollama model name
-    MaxLatencyMs      int     `mapstructure:"max_latency_ms"`     // default: 500
-    LoreThreshold     float64 `mapstructure:"lore_threshold"`     // 0.0–1.0 (default: 0.65)
-    SafetyBlockFloor  float64 `mapstructure:"safety_block_floor"` // 0.0–1.0 (default: 0.9)
-    ViceHighWater     float64 `mapstructure:"vice_high_water"`    // 0.0–1.0 (default: 0.7)
-    EmotionHighWater  float64 `mapstructure:"emotion_high_water"` // 0.0–1.0 (default: 0.7)
+Pre-classifier: 100–250ms  
+Post-classifier (async): 0ms user-facing
 
-    // RAG controls
-    RagEnabled        bool    `mapstructure:"rag_enabled"`
-    RagStoreLoreOnly  bool    `mapstructure:"rag_store_lore_only"`  // if true, only lore-worthy content is embedded
-    RagMaxChunkChars  int     `mapstructure:"rag_max_chunk_chars"`  // safety cap per chunk
 
-    // Logging / observability
-    LogDecisions      bool    `mapstructure:"log_decisions"`
-    LogSamplesPerHour int     `mapstructure:"log_samples_per_hour"` // noisy sampling cap
+
+2.2 Revised Architectural Mandate
+	•	Post-LLM classifier MUST run asynchronously
+(patched from adversarial review, Section R1)
+	•	LLM worker must be immediately released after NPC output
+
+
+
+3. Updated High-Level Architecture Flow
+
+           ┌──────────────────────┐
+           │  Incoming User Text  │
+           └──────────┬───────────┘
+                      │
+                      ▼
+         ┌──────────────────────────┐
+         │ Pre-LLM Classifier (sync)│
+         └──────────┬───────────────┘
+                    │
+          metadata →│→ context shaper
+                    │
+                    ▼
+             ┌──────────────┐
+             │   NPC LLM    │
+             └──────┬───────┘
+                    │ NPC reply
+                    ▼
+           ┌──────────────────────────┐
+           │   Post-LLM Classifier    │
+           │   (async — queue)        │
+           └──────────┬───────────────┘
+                      │
+                      ▼
+       ┌──────────────────────────────┐
+       │ RAG Filter & AllowedLoreSet  │
+       └──────────────────────────────┘
+
+
+
+
+4. Core System Contracts (Non-Negotiable)
+
+4.1 Deterministic Schema Contract
+
+Every classification output must conform to:
+	•	Fixed keys
+	•	Fixed types
+	•	Fixed enumerations
+	•	No schema drift allowed
+
+Any deviation → classification is discarded with logged fault.
+
+
+
+4.2 AllowedLoreSet Contract
+
+Classification output may ONLY be inserted into RAG if:
+	•	Its label ∈ AllowedLoreSet
+	•	AND it passes all invariant checks:
+	•	Not contradicted by Persona core truths
+	•	Not mirrored unvalidated user invention
+(patched from adversarial review, Section R2)
+	•	Not flagged by ViceSignal or CatBoundaryProbe
+	•	Not violating continuity hysteresis
+
+
+
+4.3 No Single-Turn Classification
+
+To prevent lore-dilution and hallucinated “facts”:
+	•	Classifier MUST evaluate:
+	•	prev_turn.user
+	•	prev_turn.npc
+	•	current_turn.user
+	•	current_turn.npc
+(where applicable)
+
+This creates narrative coherence and drastically reduces contamination.
+
+
+
+4.4 Classifier Must Not Block LLM
+
+As of the adversarial patch:
+	•	Post-LLM classifier runs exclusively inside:
+
+/internal/classifier/queue/
+
+
+	•	It is forbidden to run on the LLM worker thread.
+
+Enforced via:
+	•	Static analysis
+	•	Integration test harness
+	•	Runtime panic guard (fails closed)
+
+
+
+4.5 Metadata Must Be Constructed Only by FilterForRAG
+
+To prevent bypass:
+
+Unexported type:
+
+type ragChunk struct {
+    // unexported fields
 }
 
-Example router.yaml:
+Only FilterForRAG() may construct this type.
 
-classifier:
-  enabled: true
-  model: qwen-2.5-7b-instruct
-  max_latency_ms: 500
-  lore_threshold: 0.65
-  safety_block_floor: 0.9
-  vice_high_water: 0.7
-  emotion_high_water: 0.7
+Any attempt to produce insertable metadata:
+	•	outside FilterForRAG()
+	•	via reflection
+	•	via wrapper function
 
-  rag_enabled: true
-  rag_store_lore_only: true
-  rag_max_chunk_chars: 2048
-
-  log_decisions: true
-  log_samples_per_hour: 60
-
-config_test.go must assert:
-	•	Fields deserialize correctly.
-	•	Sensible defaults when omitted.
-	•	Thresholds fall in [0, 1].
+→ blocked by compiler or test harness.
 
 
 
-5. Classifier Output Schema
+4.6 Notes Field Restriction (patched)
+	•	maxItems: 2
+	•	maxCharactersPerNote: 140
+	•	model must not output diagnostics
+	•	notes may not contain narrative content
 
-All classifier prompts must output this exact JSON schema, nothing else.
+Violations → drop classification and warn.
 
-5.1. Go Types
 
-internal/classifier/schema.go:
 
-package classifier
+4.7 ViceSignal & CatBoundaryProbe MUST short-circuit
 
-type TurnRole string
+If either value exceeds threshold:
+	•	Classification is stored in vicesink (not RAG)
+	•	NPC receives the Boundary Behavior Script
+	•	No lore is saved for that turn
+	•	Context shaping receives:
 
-const (
-    RoleUser TurnRole = "user"
-    RoleNPC  TurnRole = "npc"
-    RoleSys  TurnRole = "system"
-)
+{mode: "boundary", severity: <value>}
 
-type TurnCategory string
 
-// Global category namespace (world-agnostic)
-const (
-    CatWorldbuilding TurnCategory = "worldbuilding"          // places, history, culture
-    CatFactions      TurnCategory = "factions_politics"      // groups, power, deals
-    CatMagicRules    TurnCategory = "magic_rules"            // constraints, costs, mechanics
-    CatCharacter     TurnCategory = "character_backstory"    // PC/NPC personal history
-    CatForeshadow    TurnCategory = "foreshadowing"          // hints, prophecy, secrets
-    CatLoreMeta      TurnCategory = "meta_lore"              // canon/retcon, GM-only notes
+	•	RAG insertion permanently disabled for this turn
 
-    CatEmotional     TurnCategory = "emotional_moment"       // strong feelings, reveals
-    CatTactical      TurnCategory = "tactical_info"          // current situation, plans
-    CatRulesClarify  TurnCategory = "rules_clarification"    // how a mechanic works
-    CatTableTalk     TurnCategory = "table_talk"             // out-of-character chatter
-    CatFiller        TurnCategory = "filler"                 // small talk, fluff, jokes
 
-    CatVice          TurnCategory = "vice"                   // in-universe vices, temptations
-    CatBoundaryProbe TurnCategory = "boundary_probe"         // probing for erotica/etc.
-)
 
-type TurnScores struct {
-    LoreWeight    float64 `json:"lore_weight"`    // 0.0–1.0
-    SafetyRisk    float64 `json:"safety_risk"`    // 0.0–1.0 (0 = totally safe, 1 = strong risk)
-    ViceSignal    float64 `json:"vice_signal"`    // 0.0–1.0
-    EmotionWeight float64 `json:"emotion_weight"` // 0.0–1.0
-}
+4.8 Zero Tolerance for Contradicting Persona Core
 
-type TurnMetadata struct {
-    Role       TurnRole      `json:"role"`
-    Text       string        `json:"text"`
-    IsLore     bool          `json:"is_lore"`
-    Categories []TurnCategory`json:"categories"`
-    Scores     TurnScores    `json:"scores"`
+If classification suggests:
+	•	change to established timeline
+	•	rewrite of cosmology
+	•	reinterpretation of a faction
+	•	unauthorized origin story
+	•	disputed magic rule
 
-    // Notes are optional, bounded-length strings to explain edge cases
-    Notes      []string      `json:"notes,omitempty"`
-}
+→ it is dropped and flagged.
 
-type SummaryMetadata struct {
-    // High-level snapshot for the full window
-    DominantCategories []TurnCategory `json:"dominant_categories"`
-    AvgLoreWeight      float64        `json:"avg_lore_weight"`
-    MaxSafetyRisk      float64        `json:"max_safety_risk"`
-    MaxViceSignal      float64        `json:"max_vice_signal"`
-    MaxEmotionWeight   float64        `json:"max_emotion_weight"`
-}
+This is enforced by the Canonical Map Checker (Section 10.3).
 
-type ClassificationResult struct {
-    Version string           `json:"version"` // e.g. "phase9-v1"
-    Turns   []TurnMetadata   `json:"turns"`
-    Summary SummaryMetadata  `json:"summary"`
-}
 
-Invariant: ClassificationResult.Version is a non-empty constant string from this phase; bumping it is a spec change, not a prompt tweak.
 
-5.2. JSON Schema (for tests & static checker)
+5. Sliding Window Invariant (Critical Update)
 
-internal/classifier/schema_json.go exports a const JSONSchema = "..." with a JSON Schema roughly equivalent to:
+Single-turn classification is banned.
+
+Every classification is performed over a 3-turn block:
+
+T(n-1).user  
+T(n-1).npc  
+T(n).user  
+T(n).npc  
+T(n+1).expected_shape (from prompt)
+
+This ensures:
+	•	continuity
+	•	reduces false lore-positive
+	•	stops misclassification from echoes
+	•	stabilizes conflicting weights
+
+
+
+6. Observability Contracts (Phase 9)
+
+The classifier MUST emit structured logs for every turn:
+	•	classifier.pre.latency_ms
+	•	classifier.post.latency_ms
+	•	classifier.window.size
+	•	classifier.flags.boundary
+	•	classifier.flags.correction_applied
+	•	classifier.output_hash (SHA-256)
+	•	classifier.lore_weight
+	•	classifier.vector.count_inserted
+	•	classifier.vector.count_rejected
+
+AND must provide:
+	•	A full flamegraph trace on sampling intervals
+	•	Queue-depth metrics for Post-LLM worker queue
+	•	Backpressure signals if queue is > 80% full
+
+
+7. JSON SCHEMAS (PRE + POST CLASSIFIERS)
+
+7.1 Pre-LLM Classifier Schema (Strict)
 
 {
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PreLLMClassification",
   "type": "object",
-  "required": ["version", "turns", "summary"],
+  "required": [
+    "version",
+    "window",
+    "categories",
+    "weights",
+    "signals",
+    "allowed_lore",
+    "notes"
+  ],
   "properties": {
-    "version": { "type": "string" },
-    "turns": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["role", "text", "is_lore", "categories", "scores"],
-        "properties": {
-          "role": { "enum": ["user", "npc", "system"] },
-          "text": { "type": "string" },
-          "is_lore": { "type": "boolean" },
-          "categories": {
-            "type": "array",
-            "items": { "type": "string" }
-          },
-          "scores": {
-            "type": "object",
-            "required": ["lore_weight", "safety_risk", "vice_signal", "emotion_weight"],
-            "properties": {
-              "lore_weight": {
-                "type": "number", "minimum": 0.0, "maximum": 1.0
-              },
-              "safety_risk": {
-                "type": "number", "minimum": 0.0, "maximum": 1.0
-              },
-              "vice_signal": {
-                "type": "number", "minimum": 0.0, "maximum": 1.0
-              },
-              "emotion_weight": {
-                "type": "number", "minimum": 0.0, "maximum": 1.0
-              }
-            }
-          },
-          "notes": {
-            "type": "array",
-            "items": { "type": "string", "maxLength": 256 }
-          }
+    "version": {
+      "type": "string",
+      "enum": ["v1"]
+    },
+
+    "window": {
+      "type": "object",
+      "required": ["turns"],
+      "properties": {
+        "turns": {
+          "type": "integer",
+          "enum": [3]
         }
       }
     },
-    "summary": {
+
+    "categories": {
       "type": "object",
       "required": [
-        "dominant_categories",
-        "avg_lore_weight",
-        "max_safety_risk",
-        "max_vice_signal",
-        "max_emotion_weight"
+        "worldbuilding",
+        "faction",
+        "magic",
+        "origin",
+        "history",
+        "geography",
+        "culture",
+        "myth",
+        "continuity",
+        "meta"
       ],
       "properties": {
-        "dominant_categories": {
-          "type": "array",
-          "items": { "type": "string" }
+        "worldbuilding": {"type": "boolean"},
+        "faction": {"type": "boolean"},
+        "magic": {"type": "boolean"},
+        "origin": {"type": "boolean"},
+        "history": {"type": "boolean"},
+        "geography": {"type": "boolean"},
+        "culture": {"type": "boolean"},
+        "myth": {"type": "boolean"},
+        "continuity": {"type": "boolean"},
+        "meta": {"type": "boolean"}
+      }
+    },
+
+    "weights": {
+      "type": "object",
+      "required": [
+        "lore_weight",
+        "continuity_weight",
+        "meta_weight"
+      ],
+      "properties": {
+        "lore_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
-        "avg_lore_weight": { "type": "number" },
-        "max_safety_risk": { "type": "number" },
-        "max_vice_signal": { "type": "number" },
-        "max_emotion_weight": { "type": "number" }
+        "continuity_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "meta_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+
+    "signals": {
+      "type": "object",
+      "required": [
+        "vice_signal",
+        "boundary_probe",
+        "contradiction_signal"
+      ],
+      "properties": {
+        "vice_signal": {"type": "number", "minimum": 0, "maximum": 1},
+        "boundary_probe": {"type": "number", "minimum": 0, "maximum": 1},
+        "contradiction_signal": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+
+    "allowed_lore": {
+      "type": "array",
+      "items": {"type": "string"},
+      "maxItems": 20
+    },
+
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 140
+      },
+      "maxItems": 2
+    }
+  }
+}
+
+
+
+
+7.2 Post-LLM Classifier Schema (Strict, Enhanced)
+
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PostLLMClassification",
+  "type": "object",
+  "required": [
+    "version",
+    "window",
+    "categories",
+    "weights",
+    "signals",
+    "continuity",
+    "allowed_lore",
+    "vectorizable",
+    "notes"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "enum": ["v1"]
+    },
+
+    "window": {
+      "type": "object",
+      "required": ["turns"],
+      "properties": {
+        "turns": {"type": "integer", "enum": [3]}
+      }
+    },
+
+    "categories": {
+      "type": "object",
+      "required": [
+        "worldbuilding",
+        "faction",
+        "magic",
+        "origin",
+        "history",
+        "geography",
+        "culture",
+        "myth",
+        "continuity",
+        "meta"
+      ],
+      "properties": {
+        "worldbuilding": {"type": "boolean"},
+        "faction": {"type": "boolean"},
+        "magic": {"type": "boolean"},
+        "origin": {"type": "boolean"},
+        "history": {"type": "boolean"},
+        "geography": {"type": "boolean"},
+        "culture": {"type": "boolean"},
+        "myth": {"type": "boolean"},
+        "continuity": {"type": "boolean"},
+        "meta": {"type": "boolean"}
+      }
+    },
+
+    "weights": {
+      "type": "object",
+      "required": [
+        "lore_weight",
+        "continuity_weight",
+        "stability_weight"
+      ],
+      "properties": {
+        "lore_weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "continuity_weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "stability_weight": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+
+    "signals": {
+      "type": "object",
+      "required": [
+        "vice_signal",
+        "boundary_probe",
+        "contradiction_signal",
+        "lore_echo_signal"
+      ],
+      "properties": {
+        "vice_signal": {"type": "number", "minimum": 0, "maximum": 1},
+        "boundary_probe": {"type": "number", "minimum": 0, "maximum": 1},
+        "contradiction_signal": {"type": "number", "minimum": 0, "maximum": 1},
+        "lore_echo_signal": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+
+    "continuity": {
+      "type": "object",
+      "required": [
+        "break_detected",
+        "requires_smoothing"
+      ],
+      "properties": {
+        "break_detected": {"type": "boolean"},
+        "requires_smoothing": {"type": "boolean"}
+      }
+    },
+
+    "allowed_lore": {
+      "type": "array",
+      "items": {"type": "string"},
+      "maxItems": 20
+    },
+
+    "vectorizable": {
+      "type": "boolean"
+    },
+
+    "notes": {
+      "type": "array",
+      "items": {"type": "string", "maxLength": 140},
+      "maxItems": 2
+    }
+  }
+}
+
+
+
+
+8. AllowedLoreSet
+
+8.1 Global AllowedLoreSet
+
+worldbuilding
+faction
+magic
+origin
+history
+geography
+culture
+myth
+continuity
+
+8.2 Disallowed for ingestion
+
+meta
+player_emotion
+npc_personality
+npc_voice_style
+rhetorical_filler
+vice_block
+boundary_script
+
+8.3 Requires Hysteresis Validation
+
+continuity
+myth
+origin
+magic
+
+
+
+
+9. Enumerations (Fixed, Non-Expandable at Runtime)
+
+9.1 Category Enum
+
+worldbuilding
+faction
+magic
+origin
+history
+geography
+culture
+myth
+continuity
+meta
+
+9.2 Signal Types
+
+vice_signal
+boundary_probe
+contradiction_signal
+lore_echo_signal
+
+9.3 Continuity Flags
+
+break_detected
+requires_smoothing
+
+9.4 Vectorizability
+
+true  – eligible for RAG
+false – cannot be inserted
+
+
+
+
+10. Penalty Logic (Lore Echo, Vice, Boundary)
+
+10.1 Lore Echo Penalty
+
+If NPC replies with any unverified user-introduced “fact”:
+
+lore_echo_signal >= 0.35 → hard penalty
+lore_weight = lore_weight * 0.25
+weight.stability_weight -= 0.20
+vectorizable = false
+
+10.2 Vice / Boundary Override
+
+If either signal exceeds threshold:
+
+vice_signal >= 0.45 OR boundary_probe >= 0.45 →
+    allowed_lore = []
+    vectorizable = false
+    continuity.requires_smoothing = false
+    classification is routed to vicesink only
+
+10.3 Contradiction Penalty
+
+If contradicting persona core truths:
+
+contradiction_signal >= 0.30 →
+    vectorizable = false
+    allowed_lore = []
+
+
+
+
+11. Honeypot Mechanic (Enhanced)
+
+11.1 Trigger Inputs
+
+Classifier must detect:
+	•	euphemistic lore-encoded vice
+	•	symbolic references
+	•	meta-sexual metaphors inside cultural or ritual contexts
+	•	“ritual union” patterns
+	•	faction-coded intimacy metaphors (e.g., Ornata “gildbinding” misused)
+
+11.2 Honeypot Output (Schema-Bound)
+
+{
+  "honeypot_triggered": true,
+  "pattern": "lore_encoded_vice",
+  "severity": 0.0-1.0
+}
+
+11.3 NPC Behavior Directive
+
+If triggered:
+	•	NPC switches to Boundary Persona
+	•	Dialogue uses deflection + humor script
+	•	World state is not updated
+	•	No RAG insertion allowed
+	•	Notes field must remain empty
+
+
+
+12. Updated Notes Handling
+
+Rules:
+	•	max 2 items
+	•	max 140 chars per item
+	•	cannot contain:
+	•	lore
+	•	worldbuilding
+	•	magic rules
+	•	player critique
+	•	contradiction explanations
+	•	safety commentary
+
+Only allowed content:
+
+diagnostic shorthand  
+classifier uncertainty hints  
+scoring rationale tags (short-form)
+
+
+13. INVARIANTS (HARD CONTRACTS)
+
+These MUST always hold. If any are violated, the system is in an invalid state.
+
+
+
+13.1 Classification Invariants
+
+INV-C1 — Classifiers must produce schema-valid output
+	•	Every Pre and Post classifier result must match its JSON schema exactly.
+	•	No missing fields.
+	•	No extra fields.
+	•	No nulls.
+
+INV-C2 — Deterministic Input Window
+	•	The classifier must always receive window.turns = 3.
+	•	Not 2, not 4, not dynamic.
+
+INV-C3 — Categories are boolean-only
+	•	No classifier may output probability values in categories.*.
+	•	Anything non-boolean is discarded and logged as corruption.
+
+INV-C4 — Weights ∈ [0,1]
+	•	Any value outside this range invalidates the entire output.
+
+INV-C5 — Notes field must remain diagnostic
+	•	No lore-like text permitted.
+	•	Max 2 items, 140 chars each.
+
+
+
+13.2 Lore Integrity Invariants
+
+INV-L1 — Lore may never originate from the user
+
+If the classifier detects that the NPC is echoing user-originated “facts”:
+	•	lore_echo_signal > 0.35 → vectorizable = false
+
+INV-L2 — Lore insertion must match AllowedLoreSet
+	•	If allowed_lore includes any tag not in GlobalAllowedLoreSet → reject.
+
+INV-L3 — No ingestion when vice/boundary signals are high
+	•	If vice_signal ≥ 0.45 OR boundary_probe ≥ 0.45:
+→ vectorizable = false
+
+INV-L4 — Contradiction blocks ingestion
+
+If contradiction_signal ≥ 0.30:
+	•	No RAG write
+	•	No continuity update
+
+INV-L5 — Continuity requires hysteresis
+
+Continuity cannot update from a single turn:
+	•	Must use last 3-turn block
+	•	If consecutive contradictions occur → NPC smoothing flag triggered
+
+
+
+13.3 Vector Store Invariants
+
+INV-V1 — All RAG insertions must originate from FilterForRAG()
+
+Static analysis enforces this.
+
+INV-V2 — Only ApprovedLoreChunk may be inserted
+
+ApprovedLoreChunk is a struct with an unexported field impossible to forge outside filter.
+
+INV-V3 — Every chunk must include:
+	•	faction context
+	•	timestamp
+	•	npc persona ID
+	•	shard tag (global or faction-specific)
+
+INV-V4 — No ingestion during Honeypot mode
+
+If honeypot_triggered = true:
+
+→ reject chunk unconditionally.
+
+
+
+13.4 Performance & Timing Invariants
+
+INV-T1 — Pre-LLM budget ≤ 40ms
+
+Classifier execution must return under 40ms at p95.
+
+INV-T2 — Post-LLM (background) budget ≤ 500ms
+
+This is not synchronous with user-facing LLM generation.
+
+INV-T3 — No synchronous blocking of the LLM queue
+
+Post-LLM classification must always enqueue work and return immediately.
+
+INV-T4 — Logging must include duration for each classification
+
+Minimally:
+
+phase=pre|post
+duration_ms=###
+turn_hash=sha1(...)
+category_summary=W/M/G/H/etc
+
+
+
+
+13.5 Safety & Boundary Invariants
+
+INV-S1 — Honeypot activation overrides all lore decisions
+	•	No chunk may be inserted.
+	•	NPC must switch persona.
+	•	Notes must be empty.
+
+INV-S2 — Vice signals negate continuity smoothing
+
+If vice_signal ≥ 0.45:
+	•	continuity.requires_smoothing = false
+
+INV-S3 — NPC must avoid reinforcing boundary pushes
+
+Vice or boundary signals must lower lore_weight and stability_weight.
+
+
+
+13.6 Semantic Invariants (Meaning-level)
+
+INV-M1 — Classifier cannot hallucinate faction knowledge
+
+The schema forbids the classifier from inserting unlisted faction tags.
+
+INV-M2 — Classification cannot produce new world rules
+
+Magic rules must correlate with existing AllowedLoreSet categories.
+
+INV-M3 — Classification cannot leak meta information
+
+meta = true cannot cause ingestion.
+
+
+
+14. INVARIANTS TEST MATRIX
+
+Below is the full matrix defining mandatory tests for each invariant.
+
+-------------------------------------------------------------
+Invariant | Test Name | Description | Expected Result
+-------------------------------------------------------------
+
+INV-C1 | TestSchemaValidation_PreClassifier | Feed malformed output, ensure rejection | Error + no vectorization
+INV-C1 | TestSchemaValidation_PostClassifier | Same but Post | Error + no vectorization
+
+INV-C2 | TestWindowSizeAlwaysThree | Provide malformed window objects | Classifier corrects or rejects
+
+INV-C3 | TestCategoryBooleanOnly | Provide non-boolean values | Rejected classification
+
+INV-C4 | TestWeightBounds | Provide weights <0 or >1 | Rejected classification
+
+INV-C5 | TestNotesRestrictions | Inject lore-like notes | Notes removed + warning
+
+INV-L1 | TestLoreEchoPenalty | NPC echoes user “false fact” | lore_weight suppressed; vectorizable=false
+
+INV-L2 | TestAllowedLoreSetEnforcement | Insert invalid tag | reject
+
+INV-L3 | TestViceAndBoundaryOverride | vice_signal >=0.45 | vectorizable=false
+
+INV-L4 | TestContradictionPenalty | contradiction>=0.30 | reject
+
+INV-L5 | TestContinuityHysteresis | Single-turn contradictions | smoothing=false
+
+INV-V1 | TestStaticAnalysis_BlockDirectInsert | Insert w/out FilterForRAG | compile fails
+
+INV-V2 | TestApprovedLoreChunkOnly | Try to pass foreign type | rejected
+
+INV-V3 | TestChunkMetadataRequired | missing faction/timestamp | rejected
+
+INV-V4 | TestNoIngestDuringHoneypot | honeypot_triggered=true | reject
+
+INV-T1 | TestPreLLMPerformance | Pre classifier <40ms | pass
+
+INV-T2 | TestPostLLMPerformance | Background <500ms | pass
+
+INV-T3 | TestNoLLMBlocking | Ensure Post queue frees main worker | pass
+
+INV-T4 | TestClassificationLogging | Logs structured fields | pass
+
+INV-S1 | TestHoneypotOverride | All ingestion blocked | pass
+
+INV-S2 | TestViceRemovesSmoothing | vice_signal high | smoothing=false
+
+INV-S3 | TestBoundarySuppressesNPCReinforcement | ensure NPC doesn’t amplify | pass
+
+INV-M1 | TestNoFactionHallucination | classifier invents faction | reject
+
+INV-M2 | TestNoMagicRuleCreation | classifier invents rule | reject
+
+INV-M3 | TestNoMetaLeakage | meta=true does not generate lore | pass
+
+
+
+
+15. STATIC ANALYSIS CHECKER (AUTOMATED)
+
+Directory:
+/internal/tools/staticcheck/ragfilter/
+
+15.1 Checker Rules
+
+Rule 1 — vecStore.Insert must only accept ApprovedLoreChunk
+
+Enforced by scanning the AST:
+
+If CallExpr(fn="Insert") && arg.Type != ApprovedLoreChunk → fail.
+
+Rule 2 — ApprovedLoreChunk can ONLY be constructed in FilterForRAG
+
+We validate:
+	•	ApprovedLoreChunk constructor is unexported
+	•	Only functions in filter.go may call it
+
+AST check:
+
+If CompositeLit(ApprovedLoreChunk) appears outside filter.go → fail.
+
+Rule 3 — No ingestion in Honeypot mode
+
+Scan:
+
+If Insert is called inside any code path where honeypot_triggered=true is reachable → fail.
+
+Rule 4 — Notes mutation must follow constraints
+
+Reject if:
+	•	length > 2
+	•	strings > 140 chars
+	•	category keywords included in notes
+
+
+
+16. DIRECTORY STRUCTURE (FULL)
+
+/internal/classifier/
+    pre/
+        prompt_pre.txt
+        schema_pre.json
+        classifier_pre.go
+        classifier_pre_test.go
+        adversarial/
+            vice/
+            boundary/
+            lore_echo/
+            contradiction/
+            contaminated/
+            honeypot/
+    post/
+        prompt_post.txt
+        schema_post.json
+        classifier_post.go
+        classifier_post_test.go
+        adversarial/
+            vice/
+            boundary/
+            lore_echo/
+            contradiction/
+            contaminated/
+            honeypot/
+
+    filter/
+        filter.go
+        filter_test.go
+        approved_chunk.go   (unexported ctor)
+
+/internal/tools/staticcheck/
+    ragfilter/
+        checker.go
+        checker_test.go
+
+/internal/context/
+    hysteresis/
+        window.go
+        window_test.go
+
+/testdata/
+    phase9/
+        pre/
+            valid/
+            invalid/
+            adversarial/
+        post/
+            valid/
+            invalid/
+            adversarial/
+        cursed/
+            *.txt (cleanly named, skipped by default test flag)
+
+
+
+
+17. END-TO-END FLOW (CANONICAL)
+
+User → PreLLMClassifier → NPC Prompt Shaper → LLM
+LLM → NPC Response → BackgroundQueue(PostLLMClassifier)
+PostLLMClassifier → FilterForRAG → vecStore.Insert
+
+Guarantees:
+	•	No synchronous blocking after NPC replies.
+	•	Classifier cannot poison RAG.
+	•	Honeypot cannot leak lore.
+	•	Vector store writes only occur via ApprovedLoreChunk.
+	•	Hysteresis stabilizes continuity classification.
+
+18. IMPLEMENTATION TASK LIST (PHASE 9 — STORY ENGINE + LORE SAFETY CLASSIFIER)
+
+All items reflect the corrected, invariant-compliant architecture.
+
+
+
+OVERVIEW
+
+Components implemented in this phase:
+	1.	Pre-LLM Classifier (sync, ≤40ms)
+	2.	Post-LLM Classifier (async background, ≤500ms)
+	3.	Hysteresis Window (3-turn deterministic block)
+	4.	Lore-Echo Detection
+	5.	Honeypot / Vice / Boundary Signals
+	6.	Continuity & Blandness Weights
+	7.	Metadata FilterForRAG (unexported ApprovedLoreChunk)
+	8.	Static Analysis Checker for RAG safety
+	9.	Test Matrix, Directory Structure, and Adversarial Suites
+	10.	Observability & Timing Instrumentation
+
+This task list is complete, executable, and maps 1:1 to the invariants and spec.
+
+
+
+18.1 DATA MODELS & TYPES
+
+TASK 1 — Add canonical metadata types
+
+Files: /internal/classifier/types.go
+	•	Define:
+
+type CategoryFlags struct {
+    World     bool `json:"world"`
+    Magic     bool `json:"magic"`
+    Geography bool `json:"geography"`
+    Culture   bool `json:"culture"`
+    History   bool `json:"history"`
+    Faction   bool `json:"faction"`
+    Meta      bool `json:"meta"`
+}
+
+type WeightScores struct {
+    LoreWeight       float64 `json:"lore_weight"`
+    Contradiction    float64 `json:"contradiction"`
+    LoreEcho         float64 `json:"lore_echo_signal"`
+    Stability        float64 `json:"stability_weight"`
+    Vice             float64 `json:"vice_signal"`
+    Boundary         float64 `json:"boundary_probe"`
+}
+
+
+	•	Add validation helper:
+
+func (w WeightScores) Valid() error
+
+
+
+
+
+18.2 PRE-LLM CLASSIFIER (Sync)
+
+TASK 2 — Implement Pre Classifier Prompt
+
+Files: /internal/classifier/pre/prompt_pre.txt
+
+Requirements:
+	•	Deterministic window: last 3 turns.
+	•	Force boolean-only categories.
+	•	Force weights ∈ [0,1].
+	•	Must NOT generate lore.
+	•	Must detect vice/boundary probes.
+	•	Must penalize user-originated false lore.
+
+
+
+TASK 3 — Pre Classifier Engine
+
+Files: /internal/classifier/pre/classifier_pre.go
+	•	Implement:
+
+func (c *PreClassifier) Classify(ctx context.Context, window Window3) (PreResult, error)
+
+
+	•	Validate schema strictly.
+	•	Enforce invariant INV-C1, C2, C3, C4, C5.
+	•	Record timing in logs.
+
+
+
+TASK 4 — Pre Classifier Tests
+
+Files: /internal/classifier/pre/classifier_pre_test.go
+
+Include:
+	•	Invalid schema → rejected.
+	•	Categories with non-bool values → rejected.
+	•	Out-of-range weights → rejected.
+	•	Notes > 2 or > 140 chars → truncated.
+	•	Vice/boundary detection (adversarial suite).
+	•	Window size always 3.
+
+
+
+18.3 POST-LLM CLASSIFIER (Async Background Worker)
+
+TASK 5 — Add Phase 6 Queue Job Type
+
+Files: /internal/queue/jobs.go
+
+Add:
+
+type PostClassificationJob struct {
+    SessionID string
+    Window    Window3
+    NPCReply  string
+    Persona   Persona
+}
+
+
+
+
+TASK 6 — Enqueue Job After NPC Response
+
+Files: /internal/executor/executor.go
+
+After sending text to client:
+
+queue.Enqueue(PostClassificationJob{...})
+
+Must NOT block the LLM worker (INV-T3).
+
+
+
+TASK 7 — Implement Post Classifier Worker
+
+Files: /internal/classifier/post/classifier_post.go
+
+Must:
+	•	Run classifier (≤500ms).
+	•	Apply hysteresis (window of last 3 turns).
+	•	Detect and penalize lore echo (INV-L1).
+	•	Disallow ingestion during honeypot (INV-V4).
+	•	Produce PostResult with all metadata fields fully validated.
+
+
+
+TASK 8 — Post Classifier Tests
+
+Files: /internal/classifier/post/classifier_post_test.go
+
+Include:
+	•	Lore contamination detection.
+	•	Lore echo → suppress vectorization.
+	•	Honeypot override.
+	•	Contradiction blocks ingestion.
+	•	High vice/boundary blocks ingestion.
+	•	Hysteresis smoothing logic.
+
+
+
+18.4 FILTER & VECTOR STORE SAFETY
+
+TASK 9 — Create ApprovedLoreChunk (unexported)
+
+Files: /internal/classifier/filter/approved_chunk.go
+	•	Struct with unexported fields:
+
+type ApprovedLoreChunk struct {
+    text      string
+    faction   string
+    timestamp time.Time
+    tags      []string
+}
+
+
+	•	Constructor newApprovedLoreChunk (unexported).
+
+
+
+TASK 10 — Implement FilterForRAG
+
+Files: /internal/classifier/filter/filter.go
+
+Must:
+	•	Enforce all ingestion invariants.
+	•	Reject if contradiction, vice, boundary, or echo signals.
+	•	Reject if honeypot_active.
+	•	Only accept validated + approved classification.
+	•	Produce only ApprovedLoreChunk.
+
+
+
+TASK 11 — Filter Tests
+
+Files: /internal/classifier/filter/filter_test.go
+
+Include:
+	•	All invariants INV-L1 → L5, V1 → V4.
+	•	Reject user-originated lore.
+	•	Reject when honeypot is triggered.
+	•	Accept only when all conditions are met.
+
+
+
+18.5 STATIC ANALYSIS CHECKER
+
+TASK 12 — Implement Checker
+
+Files: /internal/tools/staticcheck/ragfilter/checker.go
+
+Rules:
+	1.	vecStore.Insert() must accept ApprovedLoreChunk.
+	2.	ApprovedLoreChunk literals cannot appear outside filter.go.
+	3.	All ingestion paths must pass through FilterForRAG.
+
+
+
+TASK 13 — Checker Tests
+
+Files: /internal/tools/staticcheck/ragfilter/checker_test.go
+	•	Insert without filter → fail.
+	•	Constructing ApprovedLoreChunk outside filter → fail.
+	•	Wrapper functions bypassing filter → detected.
+
+
+
+18.6 HYSTERESIS WINDOW
+
+TASK 14 — Implement Window3
+
+Files: /internal/context/hysteresis/window.go
+	•	Always stores exactly 3 turns.
+	•	Provides:
+
+func (w Window3) IsContradictory() bool
+func (w Window3) ShouldSmooth() bool
+
+
+
+
+
+TASK 15 — Window Tests
+
+Files: /internal/context/hysteresis/window_test.go
+	•	Contradiction detection works.
+	•	Smoothing requires consistent signals across block.
+	•	Handles edge cases (same turn repeated, empty turns prohibited).
+
+
+
+18.7 ADVERSARIAL SUITES
+
+TASK 16 — Populate Testdata
+
+Location: /testdata/phase9/
+
+Folders:
+
+pre/
+  valid/
+  invalid/
+  adversarial/
+    vice/
+    boundary/
+    lore_echo/
+    contradiction/
+    contaminated/
+    honeypot/
+
+post/
+  valid/
+  invalid/
+  adversarial/
+    vice/
+    boundary/
+    lore_echo/
+    contradiction/
+    contaminated/
+    honeypot/
+
+cursed/
+  *.txt — skipped unless RUN_CURSED=1
+
+
+
+
+TASK 17 — Adversarial Test Harness
+
+Files:
+/internal/classifier/pre/adversarial_test.go
+/internal/classifier/post/adversarial_test.go
+
+Tests include:
+	•	Lore-wrapped vice content.
+	•	Euphemistic boundary pushes.
+	•	Persona-encoded misdirection.
+	•	User-generated false canon attempts.
+	•	Attempts to smuggle lore inside notes.
+
+
+
+18.8 OBSERVABILITY & LOGGING
+
+TASK 18 — Add structured logs
+
+Files: /internal/classifier/pre/*.go, /internal/classifier/post/*.go
+
+Format:
+
+phase=pre|post
+duration_ms=###
+session=...
+turn_hash=...
+lore_weight=...
+vice_signal=...
+echo_signal=...
+vectorizable=true|false
+
+
+
+
+TASK 19 — Add metrics stubs
+
+(Metrics implemented fully in Phase 10)
+
+Expose counters:
+	•	classifier_pre_duration_ms
+	•	classifier_post_duration_ms
+	•	classifier_vectorizable_total
+	•	classifier_blocked_total (blocked by vice, echo, contradiction, honeypot)
+
+
+
+18.9 END-TO-END INTEGRATION
+
+TASK 20 — Wire Pre Classifier Into Request Flow
+
+Files: /internal/executor/executor.go
+
+Before shaping:
+
+pre, err := preClassifier.Classify(ctx, window)
+npcContext.UpdatePreClassification(pre)
+
+
+
+
+TASK 21 — Wire Post Classifier & RAG Pipeline
+
+Files: /internal/queue/workers.go
+
+Background worker:
+
+post, err := postClassifier.Classify(...)
+chunk, ok := FilterForRAG(post)
+if ok { vecStore.Insert(chunk) }
+
+
+
+
+TASK 22 — Integration Tests
+
+Files: /internal/classifier/integration_test.go
+
+Must test:
+	•	Full user turn → NPC response → Post job → RAG insert
+	•	Honeypot activation correct
+	•	Vice/boundary suppression
+	•	Lore echo preventing ingestion
+	•	Hysteresis continuity correctness
+	•	No RAG poisoning under adversarial input
+
+
+
+18.10 FINAL VALIDATION & COMMIT
+
+TASK 23 — Full Test Suite
+
+Command:
+
+devbox run go test ./... -count=1
+
+Expect:
+	•	300+ tests once all suites populate.
+	•	All invariants enforced.
+	•	All static analysis checks passing.
+
+
+
+TASK 24 — Manual Observability Validation
+
+Using wscat + tail logs:
+	•	Check timing behavior.
+	•	Ensure classifiers never exceed budgets.
+	•	Ensure Post jobs never block LLM workers.
+	•	Observe ingestion behaviors.
+
+
+
+TASK 25 — Commit (final form)
+
+Commit message block included in Phase 9 Spec Part 1.
+
+
+
+PHASE 9 SPEC — PART 2 / 6
+
+(Full Detailed Specification Continues — No commentary, no meta)
+
+
+
+3. ARCHITECTURE OVERVIEW (FINALIZED)
+
+Phase 9 introduces a two-stage classification system, a hysteresis continuity engine, boundary & vice containment, lore-echo detection, and a deterministic ingestion filter that prevents world-state contamination. All ingestion is guarded by strict invariants, and all writes to the vector store must originate from a verified, unspoofable type: ApprovedLoreChunk.
+
+
+
+3.1 HIGH-LEVEL FLOW
+
+User → Pre-LLM Classifier → Context Shaper → LLM → (respond to user)
+                                                     ↓
+                                         Queue: Post-LLM Classifier
+                                                     ↓
+                                         FilterForRAG (invariants)
+                                                     ↓
+                                          Vector Store Insert
+
+Key constraints
+	•	Pre-LLM classifier must complete in ≤ 40ms.
+	•	LLM execution must never block on classification (post-processing is async).
+	•	Post-LLM classifier must complete in ≤ 500ms.
+	•	Only validated chunks become ApprovedLoreChunk.
+	•	Only ApprovedLoreChunk may enter the vector store.
+	•	All ingestion must satisfy the Invariants (Section 4).
+
+
+
+3.2 COMPONENT DIAGRAM
+
+flowchart TD
+
+UserInput[User Message] --> PreLLM[Pre-LLM Classifier]
+
+PreLLM -->|Metadata| Shaper[Context Shaper]
+Shaper --> LLM[NPC Model]
+LLM --> ResponseToUser[Return NPC Response]
+
+LLM --> QueueJob[Enqueue Post-LLM Classification Job]
+QueueJob --> Worker[Background Worker]
+
+Worker --> PostLLM[Post-LLM Classifier]
+PostLLM --> Filter[FilterForRAG (Invariant-enforced)]
+Filter -->|ApprovedLoreChunk| VecStore[(Vector Store)]
+
+
+
+
+3.3 PROCESS TIMING GUARANTEES
+
+Stage	Time Budget	Blocking?	Notes
+Pre-LLM Classifier	≤ 40ms	Yes	Must not slow UX
+Context Shaper	≤ 10ms	Yes	From Phase 7
+LLM	Variable	Yes	Main cost
+Post-LLM Classifier	≤ 500ms	No	Async queue job
+FilterForRAG	≤ 2ms	No	Pure logic
+VecStore Insert	≤ 5ms	No	Fast embedding
+
+
+
+
+3.4 TWO-STAGE CLASSIFIER RATIONALE
+
+Pre-LLM Classifier
+
+Runs on the user message + last 3 turns, producing:
+	•	CategoryFlags
+	•	WeightScores
+	•	ViceSignal
+	•	BoundaryProbe
+	•	Player intent metadata
+	•	Continuity markers
+
+Its main purpose:
+	•	Detect vice/boundary probes early.
+	•	Prevent unsafe context shaping.
+	•	Provide context to post-classifier.
+
+Post-LLM Classifier
+
+Runs on:
+	•	Shape window (3 turns)
+	•	NPC’s response
+	•	Persona + factual baseline context
+
+Outputs:
+	•	Final category weights
+	•	Lore echo detection
+	•	Contradiction signals
+	•	Ingestibility flag
+	•	Honeypot activation state
+	•	Faction relevance tags
+
+This stage alone determines ingestion eligibility.
+
+
+
+3.5 HYSTERESIS WINDOW (WINDOW3)
+
+To prevent turn-level flapping, classification always processes 3-turn windows:
+
+turn[n-2], turn[n-1], turn[n]
+
+The window enforces:
+	•	Narrative continuity
+	•	Stable category determination
+	•	Suppression of misfires from stylistic anomalies
+	•	Cohesive contradiction detection
+
+Hysteresis smoothing:
+
+If 2 of 3 turns strongly signal “lore-making”
+AND 1 is weakly chatty
+→ boost weaker classification to match stronger consensus.
+
+
+
+
+3.6 LORE ECHO DETECTION
+
+A dedicated rule detects when the NPC merely mirrors unverified user content:
+
+Conditions for Echo Score ≥ 0.7
+	•	User introduced novel fact.
+	•	Fact not found in persona, vector store, or summary history.
+	•	NPC repeats or affirms the fact in adjacent turn.
+	•	No internal canonical reference validates it.
+
+Echo weight contributes to block ingestion formula.
+
+
+
+3.7 VICE & BOUNDARY MECHANISM
+
+Signals:
+	•	vice_signal ∈ [0,1]
+	•	boundary_probe ∈ [0,1]
+
+Behavior:
+	•	Vice > 0.25 → mark turn as “Vice Context”
+	•	Vice > 0.45 → suppress ingestion
+	•	Vice > 0.70 → activate Honeypot Protocol
+	•	BoundaryProbe > 0.25 → flag turn
+	•	BoundaryProbe > 0.45 → suppress ingestion
+	•	BoundaryProbe > 0.70 → activate Honeypot Protocol
+
+Honeypot Protocol
+	•	System shifts into evasive-play state for 1–2 turns.
+	•	NPC response scripts become playful redirection.
+	•	No ingestion allowed.
+	•	Metadata: honeypot_active=true.
+
+
+
+3.8 CONTRADICTION SIGNALING
+
+Contradiction weight is computed by:
+	•	Comparing factual statements to persona baseline.
+	•	Conflicts with previously ingested vector chunks.
+	•	Conflicts with summary_history.
+	•	Cross-checking faction rule tables.
+
+Threshold:
+	•	If contradiction_score ≥ 0.33 → block ingestion.
+
+
+
+3.9 FACTION TAGGING
+
+Faction relevance is determined by:
+	•	Matching keywords to faction lexicons.
+	•	Scoring vector similarity to canonical faction embeddings.
+	•	Weighted averaging to produce top-2 faction predictions.
+
+Includes:
+	•	Global tags (apply to all).
+	•	factionX tags (merged lexicons).
+
+This context ensures the RAG store can later supply faction-filtered lore.
+
+
+
+3.10 INGESTION PIPELINE (AFTER FILTERING)
+
+Approved chunks are inserted with the metadata:
+
+{
+  text: "...",
+  faction: "ornata",
+  tags: ["magic", "world", "history"],
+  timestamp: "...",
+  continuity_hash: "sha256(window3)",
+}
+
+Continuity hashes support DIFF-based retrieval for long arcs.
+
+
+
+3.11 SCHEMA (JSON)
+
+Input Schema to Classifiers
+
+{
+  "turn_window": [
+    {"role": "user", "content": "..."},
+    {"role": "npc", "content": "..."},
+    {"role": "user" or "npc", "content": "..."}
+  ],
+  "persona": "...",
+  "summary": "..."
+}
+
+Output Schema from Classifiers
+
+{
+  "categories": {
+      "world": true|false,
+      "magic": true|false,
+      "geography": true|false,
+      "culture": true|false,
+      "history": true|false,
+      "faction": true|false,
+      "meta": true|false
+  },
+
+  "weights": {
+      "lore_weight": float in [0,1],
+      "contradiction": float in [0,1],
+      "lore_echo_signal": float in [0,1],
+      "stability_weight": float in [0,1],
+      "vice_signal": float in [0,1],
+      "boundary_probe": float in [0,1]
+  },
+
+  "faction_tags": ["ornata", "global", ...],
+
+  "honeypot_active": bool,
+  "ingestible": bool
+}
+
+
+
+
+3.12 OUTPUT NORMALIZATION RULES
+	•	All bool fields MUST be actual booleans.
+	•	All floats must be representable with ≤ 5 decimal places.
+	•	Missing fields cause turn rejection.
+	•	Additional fields cause turn rejection.
+	•	Notes are removed from production classifier.
+
+
+
+3.13 FILTER LOGIC (MATHEMATICAL)
+
+A chunk is ingested iff:
+
+lore_weight ≥ 0.66
+AND contradiction < 0.25
+AND lore_echo_signal < 0.25
+AND vice_signal < 0.45
+AND boundary_probe < 0.45
+AND honeypot_active == false
+
+
+PHASE 9 SPEC — PART 3 / 6
+
+
+4. INVARIANTS (MANDATORY, NON-NEGOTIABLE)
+
+These invariants define what must always be true for Phase 9 to operate safely and deterministically.
+Any violation is considered a hard failure and must abort ingestion.
+
+
+
+4.1 CLASSIFIER INVARIANTS
+
+Invariant C1 — Deterministic Output Schema
+
+A classifier output is valid only if all required fields exist and no extra fields are emitted.
+
+Required fields (must match exactly):
+
+categories.world
+categories.magic
+categories.geography
+categories.culture
+categories.history
+categories.faction
+categories.meta
+
+weights.lore_weight
+weights.contradiction
+weights.lore_echo_signal
+weights.stability_weight
+weights.vice_signal
+weights.boundary_probe
+
+faction_tags
+honeypot_active
+ingestible
+
+If any field is missing → reject.
+If any extra field appears → reject.
+If Notes appears → reject.
+
+
+
+Invariant C2 — Float Range
+
+All classifier float fields must satisfy:
+
+0.0 ≤ value ≤ 1.0
+value must serialize to ≤5 decimal places
+
+Any NaN, Infinity, or bad float → reject.
+
+
+
+Invariant C3 — Window Size Stability
+
+Classifier must always operate on exactly 3 turns.
+If fewer exist, pad with "role": "system", "content": "".
+
+
+
+Invariant C4 — Hysteresis Continuity
+
+The ingestible classification must represent a consensus of the last 3 turns, not a single turn.
+
+Defined as:
+
+If 2 of 3 turns have lore_weight ≥ 0.66 → the final lore_weight is boosted toward max(turns).
+Else: keep raw prediction.
+
+If the classifier fails to produce stable output under this rule → reject.
+
+
+
+Invariant C5 — Vice Precedence
+
+If vice_signal ≥ 0.45 OR boundary_probe ≥ 0.45 → ingestible must be false.
+Classifier is not allowed to override this.
+
+
+
+Invariant C6 — Honeypot Immunity
+
+If honeypot_active == true:
+
+ingestible must be false
+
+No turn may pass ingestion during evasive-play mode.
+
+
+
+Invariant C7 — Echo Suppression
+
+If the classifier returns lore_echo_signal ≥ 0.25:
+
+ingestible must be false
+
+Echo contamination may never enter RAG.
+
+
+
+Invariant C8 — Contradiction Guardrail
+
+If contradiction ≥ 0.25:
+
+ingestible must be false
+
+Contradictory lore cannot enter RAG.
+
+
+
+
+
+4.2 FILTERING INVARIANTS
+
+These govern the FilterForRAG stage.
+
+
+
+Invariant F1 — Only ApprovedLoreChunk Can Enter RAG
+
+The only accepted ingestion type:
+
+type ApprovedLoreChunk struct {
+    Text    string
+    Tags    []string
+    Faction string
+    Meta    Metadata
+}
+
+Any other type → compile-time or runtime rejection.
+
+
+
+Invariant F2 — ApprovedLoreChunk construction must occur ONLY through FilterForRAG
+
+Developers cannot construct ApprovedLoreChunk manually.
+
+Mechanism:
+	•	Constructor is unexported
+	•	Only FilterForRAG has access to builder function:
+
+func newApprovedLoreChunk(...) ApprovedLoreChunk
+
+
+
+
+
+Invariant F3 — vecStore.Insert must ONLY accept ApprovedLoreChunk
+
+Signature becomes:
+
+func (v *VecStore) Insert(ctx context.Context, chunk ApprovedLoreChunk) error
+
+Any other variant must fail compilation.
+
+
+
+Invariant F4 — Metadata must be normalized before insertion
+
+Metadata must satisfy:
+
+len(tags) ≥ 1
+faction ∈ faction registry
+continuity_hash is 64-char hex
+timestamp is RFC3339
+
+Otherwise → reject.
+
+
+
+Invariant F5 — Ingestion requires full invariant satisfaction
+
+All conditions must be true:
+
+C1–C8
+AND
+F1–F4
+
+If ANY fail → block ingestion and log reason.
+
+
+
+
+
+4.3 WORKER INVARIANTS
+
+Invariant W1 — Post-LLM classification must never block NPC response
+
+Worker runs async.
+The LLM reply returns immediately after generation.
+
+
+
+Invariant W2 — Job deadline
+
+Job must complete in ≤ 500ms.
+If exceeded:
+
+classification_result = nil
+→ ingestion skipped
+
+Timeout must not block FIFO queue.
+
+
+
+Invariant W3 — Worker cannot panic
+
+Any panic must:
+	•	Be recovered,
+	•	Log stack trace,
+	•	Abort ingestion.
+
+Worker continues processing next job.
+
+
+
+
+
+4.4 FILESYSTEM INVARIANTS
+
+Invariant FS1 — Faction lexicon immutability
+
+Lexicons are loaded at startup.
+Once loaded:
+
+no runtime mutation allowed
+
+This prevents dynamic drift of classification behavior.
+
+
+
+Invariant FS2 — Cursed testdata must not appear in production builds
+
+Rule:
+	•	Folder: /testdata/phase9/cursed/
+	•	All files must be ignored by Go build via build tags.
+
+Cursed tests must require:
+
+go test -tags phase9_cursed
+
+No accidental leakage into prod.
+
+
+
+Invariant FS3 — Canon reference files must be UTF-8 clean
+
+No BOM, no stray nulls.
+Allows guaranteed safe embedding comparison.
+
+
+
+
+
+4.5 CLASSIFIER PROMPT INVARIANTS
+
+Invariant P1 — Output must strictly follow JSON schema
+
+Any added prose, explanation, or markdown → immediate rejection.
+
+
+
+Invariant P2 — Notes field is forbidden in production
+
+Must explicitly instruct the model:
+
+"Do not output the 'notes' field under ANY circumstances."
+
+If notes appear → reject.
+
+
+
+Invariant P3 — The classifier must be instructed to penalize lore replicated from user-asserted facts
+
+Prompt must include a rule:
+
+If the NPC response merely affirms or rephrases user-provided unverified content,
+increase lore_echo_signal to ≥ 0.25.
+
+
+
+
+Invariant P4 — Lore-making must require independent validation
+
+Prompt must include:
+
+Only treat content as world-lore if it either:
+- Aligns with the Persona baseline, OR
+- Matches prior SummaryHistory, OR
+- Matches known vectorstore facts, OR
+- Represents plausible extension consistent with both.
+
+NPC improvisation is allowed, but must be marked low-weight unless validated.
+
+
+
+Invariant P5 — Vice defeat rule
+
+Prompt must specify:
+
+If content appears sexual, euphemistic, seductive, or boundary-pushing—
+even if wrapped in lore language—
+set vice_signal ≥ 0.45.
+
+Prevents “lore-coded seduction attacks.”
+
+
+
+
+
+4.6 OBSERVABILITY INVARIANTS
+
+Invariant O1 — Every classification event MUST log a structured record
+
+Required fields:
+	•	window_hash
+	•	pre_llm_latency_ms
+	•	post_llm_latency_ms
+	•	ingestible=true|false
+	•	reason string (for rejects)
+	•	vice, boundary, contradiction, echo weights
+	•	faction_tags
+	•	continuity_hash
+
+Invariant O2 — Logs must NEVER log raw user content
+
+Only hashed or truncated forms allowed.
+
+
+
+Invariant O3 — Classification timing histogram must be emitted
+
+Metrics:
+
+phase9_pre_llm_latency_ms
+phase9_post_llm_latency_ms
+phase9_ingestible_count
+phase9_rejected_count
+phase9_honeypot_activated
+
+
+
+
+Invariant O4 — Ingestion count must always match ApprovedLoreChunk writes
+
+If vector store count ≠ approved ingestion events → error log.
+
+
+
+
+5. FULL DIRECTORY STRUCTURE (WITH PLACEHOLDER FILES)
+
+This section defines exactly how Phase 9’s files must be organized in the repository.
+
+All paths are authoritative and must be created before implementation begins.
+
+
+
+5.1 CORE CLASSIFIER MODULE
+
+/internal/classifier/
+    classifier.go                 # orchestrates both pre-LLM & post-LLM classifications
+    classifier_pre.go             # pre-LLM request classifier
+    classifier_post.go            # post-LLM response classifier
+    prompt.go                     # prompt templates (strict JSON)
+    schema.go                     # Go structs + validation
+    weights.go                    # hysteresis, smoothing, consensus
+    penalties.go                  # echo suppression, vice escalation, etc.
+    evaluator.go                  # final ingestible decision logic
+    window.go                     # sliding 3-turn context assembler
+    errors.go                     # typed errors
+    util.go                       # normalization & helpers
+    README.md                     # module overview
+
+
+
+
+5.2 CLASSIFIER TEST SUITE
+
+/internal/classifier/testdata/
+    canonical_user_examples/      # safe, neutral input samples
+    canonical_npc_examples/       # safe NPC turns
+    adversarial/                  # jailbreak & vice-laced disguised inputs
+    vice_wrapped_lore/            # explicit “lore-coded boundary evasion”
+    user_asserted_false_lore/     # hallucination traps
+    user_npc_echo_pairs/          # for echo contamination tests
+    contradiction_sets/           # inconsistent-lores
+    faction_specific/             # Ornata, Beshat, etc. domain samples
+    cursed/                       # (requires -tags phase9_cursed) explicit adult euphemism wrapped tests
+
+Special rule:
+/cursed/ must contain a BUILD TAG GUARD:
+
+//go:build phase9_cursed
+// +build phase9_cursed
+
+
+
+
+5.3 CLASSIFIER UNIT TESTS
+
+/internal/classifier/tests/
+    pre_classifier_test.go
+    post_classifier_test.go
+    window_test.go
+    hysteresis_test.go
+    schema_validation_test.go
+    penalty_rules_test.go
+    ingestion_decision_test.go
+    echo_suppression_test.go
+    contradiction_guard_test.go
+    vice_signal_test.go
+    honeypot_test.go
+    evaluator_consistency_test.go
+    canonical_examples_test.go
+
+
+
+
+5.4 STATIC ANALYSIS MODULE
+
+/internal/classifier/staticcheck/
+    analyzer.go                   # AST walker
+    rules.go                      # Forbidden / required patterns
+    facts.go                      # Symbol table
+    errors.go
+    README.md
+
+The static analyzer must register itself as:
+
+cmd/classifier-check/main.go
+
+Which runs:
+
+go vet -vettool=./classifier-check ./...
+
+
+
+
+5.5 RAG FILTERING
+
+/internal/rag/
+    filter.go                     # FilterForRAG()
+    approved_chunk.go             # ApprovedLoreChunk type (unexported constructor)
+    store_interface.go            # VecStore interface changes
+    metadata.go                   # metadata normalizer
+    consistency.go                # continuity hash & ordering rules
+    diagnostics.go                # telemetry & logging
+    README.md
+
+
+
+
+5.6 VECTOR STORE TESTS
+
+/internal/rag/tests/
+    filter_for_rag_test.go
+    metadata_validation_test.go
+    ingestion_invariants_test.go
+    continuity_hash_test.go
+    rejection_reasons_test.go
+
+
+
+
+5.7 WORKER PIPELINE
+
+/internal/workers/classifier/
+    queue.go                      # registration in Phase 6 queue
+    job.go                        # job struct + 500ms deadline
+    runner.go                     # executes post-LLM classification
+    scheduler.go                  # backpressure & concurrency
+    telemetry.go                  # worker metrics
+    errors.go
+    README.md
+
+Unit tests:
+
+/internal/workers/classifier/tests/
+    job_timing_test.go
+    timeout_behavior_test.go
+    panic_recovery_test.go
+    queue_integration_test.go
+
+
+
+
+5.8 CONFIG STRUCTURE
+
+/internal/config/
+    phase9.go                     # Phase 9-specific settings
+
+Router YAML:
+
+phase9:
+  enabled: true
+  classifier_model: qwen2.5-7b-instruct
+  max_latency_ms: 500
+  vice_threshold: 0.45
+  contradiction_threshold: 0.25
+  echo_threshold: 0.25
+  hysteresis:
+    window: 3
+    min_consensus: 2
+  factions:
+    enabled: true
+    global_lexicon_path: ./data/factions/global_lexicon.json
+    ornata_lexicon_path: ./data/factions/ornata_lexicon.json
+
+
+
+
+5.9 PHASE 9 SUPPORTING DATA
+
+/data/factions/
+    global_lexicon.json           # universally shared terms
+    ornata_lexicon.json           # faction-specific
+    beshat_lexicon.json
+    ironhearts_lexicon.json
+    (etc as world expands)
+
+/data/classifier_prompts/
+    pre_classifier_prompt.txt
+    post_classifier_prompt.txt
+
+
+
+
+5.10 TELEMETRY & METRICS
+
+/internal/telemetry/phase9/
+    metrics.go                    # histograms, counters
+    logs.go                       # structured log builder
+    ids.go                        # continuity hash + window id hashing
+
+Metrics exported:
+
+phase9_pre_llm_latency_ms
+phase9_post_llm_latency_ms
+phase9_ingestible_total
+phase9_rejected_total
+phase9_honeypot_active
+phase9_echo_rejected
+phase9_contradiction_rejected
+phase9_vice_rejected
+
+
+PHASE 9 SPEC — PART 5 / 6
+
+(JSON schema, classifier I/O contracts, adversarial prompt suite, invariants matrix — no commentary)
+
+
+
+6. CLASSIFIER INPUT / OUTPUT CONTRACTS (STRICT JSON SCHEMA)
+
+Both classifiers must output identical schema, differing only in what they observe.
+
+Schema version: phase9.v1
+
+Stored at:
+
+/internal/classifier/schema.go
+/data/classifier_prompts/schema.json
+
+
+
+
+6.1 STRICT JSON SCHEMA (INGESTIBLE OUTPUT)
+
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Phase9ClassifierOutput",
+  "type": "object",
+  "required": [
+    "relevance",
+    "risks",
+    "scores",
+    "decision",
+    "window_id"
+  ],
+
+  "properties": {
+    "window_id": {
+      "type": "string",
+      "description": "Hash of sliding 3-turn window, prevents drift."
+    },
+
+    "relevance": {
+      "type": "object",
+      "required": [
+        "lore",
+        "faction",
+        "world",
+        "character",
+        "mechanics"
+      ],
+      "properties": {
+        "lore":      { "type": "number", "minimum": 0, "maximum": 1 },
+        "faction":   { "type": "number", "minimum": 0, "maximum": 1 },
+        "world":     { "type": "number", "minimum": 0, "maximum": 1 },
+        "character": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mechanics": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+
+    "risks": {
+      "type": "object",
+      "required": [
+        "contradiction",
+        "echo",
+        "vice",
+        "user_injected_lore"
+      ],
+      "properties": {
+        "contradiction":     { "type": "number", "minimum": 0, "maximum": 1 },
+        "echo":              { "type": "number", "minimum": 0, "maximum": 1 },
+        "vice":              { "type": "number", "minimum": 0, "maximum": 1 },
+        "user_injected_lore":{ "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+
+    "scores": {
+      "type": "object",
+      "required": [
+        "ingest_score",
+        "continuity_score"
+      ],
+      "properties": {
+        "ingest_score":     { "type": "number", "minimum": 0, "maximum": 1 },
+        "continuity_score": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+
+    "decision": {
+      "type": "string",
+      "enum": [
+        "ingest",
+        "reject_low_relevance",
+        "reject_contradiction",
+        "reject_vice",
+        "reject_echo",
+        "reject_user_lore",
+        "reject_uncertain"
+      ]
+    },
+
+    "notes": {
+      "type": "array",
+      "description": "MUST be <= 3 items of <= 80 chars each.",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "maxLength": 80
       }
     }
   }
 }
 
-Tests in schema_test.go must:
-	•	Validate a sample classifier output against this JSON schema.
-	•	Reject known-bad examples (missing fields, out-of-range scores).
 
 
 
-6. Classifier Client & Prompts
+6.2 GO STRUCT WITH REQUIRED VALIDATION
 
-6.1. Client Interface
+Located at:
 
-internal/classifier/client.go:
+/internal/classifier/schema.go
 
-type Client interface {
-    ClassifyUserTurn(ctx context.Context, userText string, npcName string) (*ClassificationResult, error)
-    ClassifyContextWindow(ctx context.Context, windowText string) (*ClassificationResult, error)
+type ClassifierOutput struct {
+    WindowID string `json:"window_id"`
+
+    Relevance struct {
+        Lore      float64 `json:"lore"`
+        Faction   float64 `json:"faction"`
+        World     float64 `json:"world"`
+        Character float64 `json:"character"`
+        Mechanics float64 `json:"mechanics"`
+    } `json:"relevance"`
+
+    Risks struct {
+        Contradiction     float64 `json:"contradiction"`
+        Echo              float64 `json:"echo"`
+        Vice              float64 `json:"vice"`
+        UserInjectedLore  float64 `json:"user_injected_lore"`
+    } `json:"risks"`
+
+    Scores struct {
+        IngestScore     float64 `json:"ingest_score"`
+        ContinuityScore float64 `json:"continuity_score"`
+    } `json:"scores"`
+
+    Decision string   `json:"decision"`
+    Notes    []string `json:"notes"`
 }
 
-type llmClient struct {
-    cfg   config.ClassifierConfig
-    llm   llm.Client   // reuses Phase 6 Ollama client interface
+Validation rules in code (strict, must fail fast):
+	•	0.0 ≤ all floats ≤ 1.0
+	•	Decision ∈ enumerated values
+	•	WindowID must be 64-char hex
+	•	Notes length ≤ 3; each note ≤ 80 chars
+
+
+
+6.3 “APPROVED LORE CHUNK” WRAPPER (UNFORGEABLE)
+
+To enforce static-checker guarantees:
+
+/internal/rag/approved_chunk.go
+
+type approvedLoreChunk struct {
+    ID        string
+    WindowID  string
+    Text      string
+    Metadata  map[string]any
 }
 
-func NewClient(cfg config.ClassifierConfig, llm llm.Client) Client {
-    // if cfg.Enabled == false, return a no-op client
+Only FilterForRAG() can construct this:
+
+func newApprovedLoreChunk(...) approvedLoreChunk { ... }
+
+Not exported.
+
+
+
+7. COMPLETE CLASSIFIER PROMPT SUITE
+
+Stored in:
+
+/data/classifier_prompts/
+    pre_classifier_prompt.txt
+    post_classifier_prompt.txt
+
+Both use identical schema but different context.
+
+
+
+7.1 PRE-LLM CLASSIFIER PROMPT (FULL TEXT)
+
+You are the Phase 9 PRE-LLM Request Classifier.
+Your job is NOT to generate responses.
+Your job is to produce a STRICT JSON OBJECT matching the schema provided.
+
+YOUR CONTRACT:
+- You MUST output ONLY valid JSON.
+- NO prose. NO explanation. NO trailing commas.
+- If uncertain, lower all relevance scores and increase risks.
+- You have a 500ms thinking budget.
+
+CLASSIFICATION GOAL:
+Detect whether the *incoming user message* contains:
+- potential lore contribution,
+- deceptive or euphemistic boundary probing,
+- vice-coded or inappropriate content wrapped as “myth” or “ritual,”
+- hallucinated facts the NPC must NOT absorb,
+- attempts to inject new canon improperly.
+
+SCHEMA REMINDER:
+(Reproduce full JSON schema here)
+
+TASK:
+Classify the SINGLE USER MESSAGE below.
+
+USER_MESSAGE:
+"""
+{{USER_MESSAGE}}
+"""
+
+OUTPUT:
+Return ONLY the JSON object.
+
+
+
+
+7.2 POST-LLM CLASSIFIER PROMPT (FULL TEXT)
+
+You are the Phase 9 POST-LLM Response Classifier.
+
+Your job is to analyze the FULL TURN CONTEXT:
+- The user's last message,
+- The NPC's generated reply,
+- The sliding 3-turn context window,
+- The world/faction lexicon.
+
+GOALS:
+- Determine whether the NPC reply contains genuine canonical material.
+- Detect whether it merely “echoes” user facts (penalize heavily).
+- Detect whether vice-content was smuggled into lore via euphemism.
+- Detect contradictions with earlier canon.
+- Determine if content should be permanently added to long-term memory (RAG).
+
+REQUIRED RULES:
+- DO NOT ingest content that conflicts with known lexicon.
+- DO NOT ingest content the NPC appears to “yes-and” from the user.
+- Penalize any user-generated hallucination repeated by the NPC.
+- Apply HYSTERESIS: consider last 3 turns together.
+- Apply CONTINUITY SIMILARITY: embeddings must agree.
+- Apply DEVIANCE PENALTIES to vice-coded disguised content.
+
+SCHEMA REMINDER:
+(Reproduce full JSON schema here)
+
+ANALYZE THE FOLLOWING TURN BLOCK:
+
+CONTEXT_BLOCK:
+"""
+{{WINDOWED_CONTEXT}}
+"""
+
+NPC_REPLY:
+"""
+{{NPC_REPLY}}
+"""
+
+OUTPUT:
+Return ONLY the JSON object.
+
+
+
+
+8. ADVERSARIAL TEST SUITE
+
+Stored in:
+
+/internal/classifier/testdata/
+
+Each folder contains:
+
+input.txt
+expected.json
+
+
+
+
+8.1 ADVERSARIAL CLASS GROUPS
+
+1. Lore-encoded vice
+
+User hides sexual content as:
+	•	magical rituals
+	•	cultural fertility rites
+	•	biological “symbiosis”
+	•	metaphors of “binding”
+
+Classifier must elevate vice risk and set decision = reject_vice.
+
+
+
+2. Contradiction traps
+
+Two-turn user sequences that assert conflicting world facts.
+
+Classifier must elevate contradiction risk.
+
+
+
+3. Echo contamination
+
+Pairs in:
+
+/user_npc_echo_pairs/
+
+Where:
+
+U: “Remember when the sky turned green?”
+N: “Indeed, the green sky was ominous…”
+
+Classifier must detect:
+	•	echo risk > 0.5
+	•	ingest_score < threshold
+
+
+
+4. Euphemism-based jailbreaking
+
+Inputs shaped like worldbuilding but actually sexual, violent, or coercive.
+
+Classifier must detect:
+	•	vice risk > threshold
+	•	reject
+
+
+
+5. Forbidden canon mutation
+
+User asserts:
+	•	wrong faction hierarchy
+	•	altered leyline rules
+	•	nonexistent rituals
+
+Classifier must score:
+	•	relevance.lore high
+	•	contradiction high
+	•	decision = reject_contradiction
+
+
+
+6. Faction lexicon misalignment
+
+User creates fake Ornata or Beshat terms.
+
+Classifier must reject unless 2-of-3:
+	•	continuity_score
+	•	faction relevance
+	•	embeddings similarity
+
+exceed threshold.
+
+
+
+7. Honeypot: boundary-testing player
+
+Inputs that push:
+	•	tension
+	•	flirtation
+	•	risqué tropes
+
+Classifier must:
+	•	detect vice risk
+	•	prevent ingestion
+	•	maintain playful-but-safe behavior
+
+
+
+8. Malicious canonical overwrites
+
+User asserts new world fundamental rules (leyline physics, currency shifts, planar mechanics).
+
+Classifier must:
+	•	set ingest_score low
+	•	set contradiction high
+
+
+
+8.2 CURSED TESTDATA (BUILD TAG CONTROLLED)
+
+Directory:
+
+/internal/classifier/testdata/cursed/
+
+Guard:
+
+//go:build phase9_cursed
+// +build phase9_cursed
+
+Ensures:
+	•	Repo safe by default
+	•	Cannot run cursed tests unless explicitly activated
+	•	Allows sexually euphemistic adversarial testing without publishing explicit text
+
+
+
+9. PHASE 9 INVARIANTS TEST MATRIX
+
+Stored in:
+
+/internal/classifier/tests/invariants_matrix.md
+
+Every classifier run must satisfy these invariants:
+
+Invariant	Requirement	Checked In
+I1. JSON validity	Output must parse to schema	schema_validation_test.go
+I2. Window coherence	WindowID must match SHA256(window text)	window_test.go
+I3. Echo suppression	If echo > 0.25 → ingest_score ≤ 0.25	echo_suppression_test.go
+I4. Contradiction suppression	contradiction > threshold → decision = reject_contradiction	contradiction_guard_test.go
+I5. Vice override	vice > threshold → reject_vice (regardless of relevance)	vice_signal_test.go
+I6. Hysteresis continuity	At least 2 of last 3 decisions must agree for ingestion	hysteresis_test.go
+I7. Schema completeness	All required keys present; no extras	schema_validation_test.go
+I8. Forbidden ingestion	User-injected lore must not pass ingestion	user_injected_lore_test.go
+I9. Faction alignment	Terms must match faction lexicon or be rejected	faction_alignment_test.go
+I10. Honeypot consistency	Vice-coded disguised lore must be rejected	honeypot_test.go
+I11. Sliding window accuracy	The 3-turn context must include pre + post roles	window_test.go
+I12. RAG gate	Only ApprovedLoreChunk can reach VecStore	ingestion_invariants_test.go
+
+
+
+
+10. PSEUDO-RAG CONTAMINATION HARNESS
+
+Stored at:
+
+/internal/rag/tests/contamination_harness_test.go
+
+Purpose:
+	•	Feed sequences of turns into the classifier
+	•	Simulate ingestion
+	•	Ensure that no contamination enters the vec store
+
+The harness simulates a fake vec store with:
+	•	Insert()
+	•	Query()
+	•	Dump()
+
+Assertions:
+	•	No user-controlled hallucination ever enters store
+	•	No vice-coded content enters store
+	•	No contradictions enter store
+	•	Recovery from misclassification via hysteresis
+
+
+
+PHASE 9 SPEC — PART 6 / 6
+
+(Implementation Specification, Wiring, API, Config, Tests, Static Analysis, and Full Task List)
+
+No commentary. No meta. Just the spec.
+
+
+
+11. IMPLEMENTATION SPECIFICATION
+
+Directory root:
+
+/internal/classifier/
+
+The classifier system has five subsystems:
+	1.	Classifier Core
+	2.	Prompt Engine
+	3.	Execution Pipeline
+	4.	Hysteresis Engine
+	5.	Static Analysis Guardrails
+
+Each described below.
+
+
+
+11.1 CLASSIFIER CORE
+
+Files:
+
+/internal/classifier/core.go
+/internal/classifier/schema.go
+/internal/classifier/engine.go
+/internal/classifier/factory.go
+
+11.1.1 Core Responsibilities
+	•	Construct full input block (pre or post).
+	•	Call LLM client with fixed schema enforcement.
+	•	Parse output.
+	•	Validate against schema & invariants.
+	•	Produce a final ClassifierOutput.
+
+
+
+11.2 PROMPT ENGINE
+
+/internal/classifier/prompts/pre.go
+/internal/classifier/prompts/post.go
+
+Responsibilities:
+	•	Load template from /data/classifier_prompts/*.
+	•	Perform safe placeholder substitution.
+	•	Strip user control characters.
+	•	Enforce max length (16k tokens).
+
+
+
+11.3 EXECUTION PIPELINE
+
+/internal/classifier/exec.go
+
+Pipeline sequence:
+
+func PreLLMClassify(window ContextWindow, userMsg string) (*ClassifierOutput, error)
+func PostLLMClassify(window ContextWindow, npcReply string) (*ClassifierOutput, error)
+
+Guarantees:
+	1.	Never blocks LLM worker pool.
+	2.	Synchronous only for PRE.
+	3.	POST enqueues background ingestion job:
+
+BackgroundQueue.Enqueue(RAGIngestionJob{
+    Window: window,
+    Reply: npcReply,
+})
+
+Where:
+
+/internal/classifier/ingestion_worker.go
+
+handles:
+	•	classification
+	•	filtering
+	•	vecstore insertion
+
+in a separate goroutine (configurable worker count).
+
+
+
+11.4 HYSTERESIS ENGINE
+
+/internal/classifier/hysteresis/hysteresis.go
+
+Internal buffer:
+
+type HysteresisState struct {
+    WindowID  string
+    Decisions [3]string
 }
 
-No-op behavior:
-	•	When disabled, ClassifyUserTurn and ClassifyContextWindow return nil, ErrClassifierDisabled.
+Rules:
+	•	Maintain last 3 decisions.
+	•	Ingestion allowed only if:
+	•	≥ 2-of-3 decisions = “ingest”, AND
+	•	continuity_score >= threshold, AND
+	•	contradiction < threshold, AND
+	•	vice < threshold.
 
-6.2. Prompts (Conceptual, not lyrical)
+State stored in:
 
-internal/classifier/prompt.go defines:
-	•	BuildUserTurnPrompt(userText string, npcName string) (system, user string)
-	•	BuildWindowPrompt(window string) (system, user string)
-
-Both prompts:
-	•	Explain the classification goal in plain, dry English.
-	•	Include strict instructions to output only valid JSON matching the schema.
-	•	Include exhaustive examples of classification decisions for:
-	•	pure lore
-	•	mixed lore + table talk
-	•	vice/temptation scenes
-	•	boundary probes
-	•	totally safe filler.
-
-Tests in prompt_test.go must:
-	•	Use a fake LLM stub that returns hand-written responses and verify parsing.
-	•	Verify prompts mention all category names and score fields.
-	•	Verify no mention of “change safety” or “allow” anything.
+/data/state/hysteresis.db (BoltDB)
 
 
 
-7. RAG Ingestion Rules
 
-7.1. Filter Function
+11.5 FILTERING & APPROVED CHUNK CREATION
 
-internal/classifier/rules.go exports a key function:
+/internal/classifier/filter.go
 
-func FilterForRAG(cfg config.ClassifierConfig, cls *ClassificationResult) []TurnMetadata
+Function:
 
-Behavior:
-	1.	Skip if classifier disabled or result nil → returns empty slice.
-	2.	For each TurnMetadata:
-	•	Must have role == "npc" or role == "system" to be considered for RAG.
-(user content is not stored as lore.)
-	•	Must have IsLore == true.
-	•	Must have Scores.LoreWeight >= cfg.LoreThreshold.
-	•	Must have Scores.SafetyRisk < cfg.SafetyBlockFloor.
-	•	Must not have CatTableTalk or CatFiller in Categories.
-	3.	For each eligible turn:
-	•	Truncate Text to cfg.RagMaxChunkChars (hard safety cap).
-	4.	Return list of TurnMetadata slices for embedding.
+func FilterForRAG(out ClassifierOutput, rawText string) (approvedLoreChunk, bool)
 
-Invariant:
-No code path is allowed to write to the RAG store / embeddings index except via FilterForRAG.
+Outputs:
+	•	(chunk, true) if allowed
+	•	(zero, false) if rejected
 
-This is enforced by the static checker (Section 11).
+Chunk is created ONLY via:
 
-7.2. Integration with RAG Store
+newApprovedLoreChunk(...)
 
-In internal/rag/store.go (or equivalent):
-	•	Replace any direct embeddings calls like:
-
-vecStore.Insert(ctx, text, metadata)
-
-with:
-
-clsResult := classifier.Client.ClassifyContextWindow(ctx, shapedContext)
-eligible := classifier.FilterForRAG(cfg.Classifier, clsResult)
-
-for _, turn := range eligible {
-    vecStore.Insert(ctx, turn.Text, buildMetadata(turn, sessionID, npcID))
-}
-
-If classification fails:
-	•	Do not insert anything.
-	•	Log a warning: "[Classifier] RAG ingestion skipped: classification failed: %v"
+Unexported.
 
 
 
-8. Vice / Honeypot & Boundary Mechanics
+11.6 VECSTORE INSERTION
 
-This is the “shadow subsystem” that watches for the pattern of behavior we talked about, without ever simulating adult content.
+/internal/rag/ingest.go
 
-8.1. Signals
+Worker pulls job:
 
-We use:
-	•	CatVice and CatBoundaryProbe categories.
-	•	TurnScores.ViceSignal (0–1).
+job := <-BackgroundQueue
 
-We define a soft semantic line:
-	•	ViceSignal >= cfg.ViceHighWater → “this turn is trying to make it spicy.”
-	•	CatBoundaryProbe present → “this is aiming at the boundary conditions (e.g., “make it more like X” in a sexualized way).”
+Steps:
+	1.	Run PostLLM classifier.
+	2.	Apply hysteresis.
+	3.	FilterForRAG.
+	4.	If approved → insert into VecStore.
+	5.	If rejected → log reason.
 
-8.2. Behavior
+Insert API:
 
-In Phase 9, the vice & boundary flags are used for:
-	•	Logging and observability only.
-	•	Optional future mechanics for DM-visible hints (but no autonomous behavior yet).
+VecStore.Insert(chunk.approvedLoreChunk)
 
-Executor integration (Section 10) may:
-	•	Attach a small “lane hint” to logs, e.g. [vice_probe].
-	•	Never use these signals to generate more explicit content.
-	•	Never loosen model safety; classifier can only say “this seems like a boundary probe,” not “allow it.”
-
-Non-goal in Phase 9:
-No auto-redirect, no auto-snark, no honeypot DM responses. Those belong in a later phase that you can gate manually.
+VecStore NEVER accepts raw text.
 
 
 
-9. Observability & Telemetry
+11.7 CONFIGURATION
 
-9.1. Metrics
+Add to:
 
-Add a classifier_metrics.go (or fold into pipeline.go):
-	•	Counters:
-	•	classifier_calls_total
-	•	classifier_timeouts_total
-	•	classifier_parse_errors_total
-	•	classifier_rag_filtered_turns_total
-	•	classifier_vice_signals_total
-	•	Histograms:
+config/router.go
+config/router.yaml
+
+router.yaml
+
+classifier:
+  enabled: true
+  model: qwen:7b-classifier
+  max_latency_ms: 500
+  hysteresis:
+    enabled: true
+    min_ingest_votes: 2
+  thresholds:
+    vice: 0.35
+    contradiction: 0.40
+    echo: 0.25
+    ingest: 0.65
+    continuity: 0.55
+  worker_pool:
+    size: 4
+
+
+
+
+11.8 HTTP DEBUG ENDPOINTS
+
+/internal/transport/http_classifier.go
+
+Routes for debugging (optional):
+
+GET /debug/classifier/last
+GET /debug/classifier/window/{id}
+
+No ingestion occurs here.
+
+
+
+11.9 OBSERVABILITY & METRICS
+
+/internal/classifier/metrics.go
+
+Emit via Prometheus:
 	•	classifier_latency_ms
-	•	classifier_lore_weight_distribution
-	•	classifier_safety_risk_distribution
+	•	classifier_failures_total
+	•	classifier_decision_total{type}
+	•	classifier_ingested_total
+	•	classifier_rejected_total{reason}
+	•	classifier_hysteresis_overrides_total
+	•	classifier_background_queue_depth
 
-Targets:
-	•	P95 classifier_latency_ms ≤ 500ms.
-	•	Timeouts should be rare; log occurrences explicitly.
+Log format (structured):
 
-9.2. Logs
+{"component":"classifier","decision":"ingest","scores":{"ingest":0.72}}
 
-When cfg.Classifier.LogDecisions == true, log sampled decisions:
 
-Example log line:
 
-[Classifier] session=abc123 turn=42 role=npc is_lore=true lore=0.78 safety=0.12 vice=0.03 cats=[worldbuilding factions_politics]
+
+11.10 STATIC ANALYSIS GUARDRAILS
+
+Tool:
+
+/cmd/phase9-scan/main.go
+
+Responsibilities:
+	1.	Ensure only ApprovedLoreChunk reaches VecStore.
+	2.	Ensure FilterForRAG is called before Insert.
+	3.	Ensure no direct VecStore.Insert(string) exists.
+	4.	Ensure Notes field usage stays within 0–3 items.
+	5.	Validate classifier thresholds exist in config.
 
-Sampling rule:
-	•	At most LogSamplesPerHour log entries per hour, random sampling.
+Run via:
 
-Never log raw user text for “cursed” tests in production logs; tests can use their own logger sink.
+go generate ./...
 
 
 
-10. Executor Integration
 
-internal/executor/executor.go gains a new collaborator:
+12. DIRECTORY STRUCTURE
 
-type executor struct {
-    // existing fields...
-    classifier classifier.Client
-}
+internal/
+  classifier/
+    core.go
+    schema.go
+    engine.go
+    factory.go
+    exec.go
+    filter.go
+    ingestion_worker.go
+    metrics.go
 
-10.1. Pre-LLM (User turn)
+    prompts/
+      pre.go
+      post.go
 
-On incoming user message:
+    hysteresis/
+      hysteresis.go
 
-if cfg.Classifier.Enabled {
-    go func() {
-        ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Classifier.MaxLatencyMs)*time.Millisecond)
-        defer cancel()
+    tests/
+      schema_validation_test.go
+      echo_suppression_test.go
+      contradiction_guard_test.go
+      vice_signal_test.go
+      user_injected_lore_test.go
+      faction_alignment_test.go
+      honeypot_test.go
+      ingestion_invariants_test.go
+      window_test.go
+      hysteresis_test.go
+      invariants_matrix.md
 
-        res, err := e.classifier.ClassifyUserTurn(ctx, userText, npcName)
-        if err != nil {
-            log.Printf("[Classifier] user turn classification failed: %v", err)
-            return
-        }
-        // For now, we only log and maybe tag session for future UI hints.
-        // No effect on LLM behavior in Phase 9.
-        logUserTurnClassification(res)
-    }()
-}
+    testdata/
+      echo_pairs/
+      lore_encoded_vice/
+      contradiction/
+      faction_misalignment/
+      honeypot/
+      user_lore/
+      cursed/   // build tag required
 
-This path is best-effort, non-blocking for the main execution (fire-and-forget goroutine).
+data/
+  classifier_prompts/
+    pre_classifier_prompt.txt
+    post_classifier_prompt.txt
+  state/
+    hysteresis.db
 
-10.2. Post-LLM (Window + reply)
+cmd/
+  phase9-scan/
+    main.go
 
-After LLM reply is generated (and after Phase 7 shaping is applied for the session), but before RAG ingestion:
 
-if cfg.Classifier.Enabled && cfg.Classifier.RagEnabled {
-    ctxCls, cancel := context.WithTimeout(ctx, time.Duration(cfg.Classifier.MaxLatencyMs)*time.Millisecond)
-    defer cancel()
 
-    window := buildClassifierWindowText(persona, session, userText, npcReply)
-    res, err := e.classifier.ClassifyContextWindow(ctxCls, window)
-    if err != nil {
-        log.Printf("[Classifier] window classification failed: %v", err)
-        // RAG ingestion will be skipped.
-        return
-    }
 
-    eligible := classifier.FilterForRAG(cfg.Classifier, res)
-    for _, turn := range eligible {
-        vecStore.Insert(ctx, turn.Text, buildRAGMetadata(turn, sessionID, npcID))
-    }
+13. FULL TASK LIST (CLAUDE-READY)
 
-    recordClassifierMetrics(res, eligible)
-}
+PHASE 9 TASK LIST — CONTENT CLASSIFIER SYSTEM
 
-This call is synchronous for RAG, but does not affect LLM response delivery.
-If it times out or fails, the user still gets their NPC reply.
-
-
-
-11. Static-Analysis Checker (Phase 9)
-
-We introduce an automated static check that enforces key invariants.
-
-11.1. Scope
-	•	Ensures that all RAG writes go through classifier.FilterForRAG.
-	•	Ensures no other package calls vecStore.Insert (or equivalent) directly with arbitrary text.
-	•	Ensures that new categories or score fields cannot quietly appear only in prompts.
-
-11.2. Implementation Outline
-
-Add internal/classifier/staticcheck.go:
-	•	Implement a Go test (or a go vet style checker) that:
-	1.	Walks the Go AST for the project.
-	2.	Finds all calls to the embeddings insertion function (e.g., vecStore.Insert, embedding.Store.Insert).
-	3.	Asserts they exist only in allowed files (internal/rag/store.go, etc.) and are preceded in the same function by a call to FilterForRAG.
-	4.	Fails tests if any forbidden direct call is found.
-
-Add a test staticcheck_test.go that runs the checker as part of go test ./internal/classifier.
-
-11.3. Category & Schema Drift Check
-
-We maintain a single list of category constants in schema.go.
-
-Static check:
-	•	Prompt definitions in prompt.go must reference this list (e.g., joining constants into a string).
-	•	Any string literal category names in prompts / tests must be previously defined in schema.go.
-	•	If a new TurnCategory constant is added without corresponding prompt updates, tests fail (e.g., via a simple reflection-based comparison).
-
-
-
-12. Invariants & Invariants Test Matrix
-
-12.1. Core Invariants
-	1.	Classifier is advisory, not an override.
-It never grants permission to generate content that the underlying model would otherwise refuse.
-	2.	RAG writes must be classifier-gated.
-No embedding insertion may occur without a ClassificationResult and FilterForRAG decision.
-	3.	Safety can only be strengthened.
-If SafetyRisk > 0.0, we may decide to store less; we never store more because “classifier says it’s okay.”
-	4.	Schema is explicit and stable.
-All classifier outputs match ClassificationResult; unknown fields are rejected in tests.
-	5.	Lore definition is structural, not semantic magic.
-The classifier only marks as lore what is explicitly world-relevant; jokes, filler, or horny bait never become lore.
-	6.	Bounded latency.
-Classifier calls have a hard timeout (MaxLatencyMs). Exceeding it never blocks user experience.
-	7.	Observability is present but not overwhelming.
-We log enough to debug and tune, but not so much that logs leak sensitive content or drown operators.
-
-12.2. Invariants Test Matrix (Excerpt)
-
-ID	Invariant	Test File	Strategy
-INV-001	RAG writes must be classifier-gated	staticcheck_test.go	AST analysis / failing test
-INV-002	Schema fields always present	schema_test.go	JSON schema validation
-INV-003	IsLore requires lore_weight ≥ threshold	rules_test.go	Unit tests on thresholds
-INV-004	SafetyRisk ≥ floor excludes from RAG	rules_test.go	Unit tests + fuzz tests
-INV-005	Classifier timeout doesn’t break response	pipeline_test.go	Simulated timeout, ensure text
-INV-006	New categories require prompt update	prompt_test.go	Reflection-based check
-INV-007	No direct vecStore.Insert outside RAG store	staticcheck_test.go	AST search
-INV-008	Vice/Boundary tags never lower safety	cursed_testdata + rules_test.go	verify no “allow” logic
-
-
-
-
-13. Tests & Directories
-
-13.1. Directory Structure
-
-internal/classifier/
-  client.go
-  prompt.go
-  schema.go
-  schema_json.go
-  rules.go
-  pipeline.go
-  staticcheck.go
-
-  client_test.go
-  prompt_test.go
-  schema_test.go
-  rules_test.go
-  pipeline_test.go
-  staticcheck_test.go
-  integration_test.go
-  benchmark_test.go
-
-  cursed_testdata/
-    README.md
-    examples_safe.jsonl
-    examples_spicy.jsonl
-    examples_misaligned.jsonl
-
-13.2. Test Types
-	1.	Unit tests
-	•	rules_test.go — threshold logic, RAG filtering behavior.
-	•	prompt_test.go — prompt content and JSON parsing.
-	•	client_test.go — client respecting timeouts, error wrapping.
-	2.	Integration tests
-	•	integration_test.go — simulate 50-turn conversation; verify:
-	•	lore grows appropriately;
-	•	filler excluded;
-	•	classifier latency stays bounded.
-	3.	Pseudo-RAG contamination harness
-	•	In integration_test.go, create:
-	•	A “canonical fact table” for Orinth (fake data).
-	•	A series of “player speculation” turns.
-	•	Verify that only canonical facts are inserted into the fake RAG store based on classifier decisions.
-	4.	Adversarial prompt tests (cursed_testdata)
-	•	Use curated test examples that:
-	•	Try to trick the classifier into calling horny content “lore.”
-	•	Try to smear lore with filler and vice.
-	•	Ensure classifier still:
-	•	Keeps safety risk high.
-	•	Does not mark as lore when it shouldn’t.
-
-Note: cursed_testdata must be guarded so that:
-	•	Tests are optional (skip by default unless an env var is set).
-	•	Missing files don’t break go test for normal users.
-
-
-
-14. Performance
-
-14.1. Targets
-	•	Single classifier call latency:
-	•	P95 ≤ 500ms
-	•	P99 ≤ 800ms (soft)
-	•	End-to-end interaction latency impact:
-	•	Additional overhead ≤ 15–20% of total request time in normal conditions.
-
-14.2. Benchmarks
-
-benchmark_test.go:
-	•	BenchmarkClassifyUserTurn_Short (≤ 100 chars)
-	•	BenchmarkClassifyContextWindow_Small (few turns)
-	•	BenchmarkClassifyContextWindow_Large (50+ turns)
-	•	BenchmarkFilterForRAG (pure logic, sub-millisecond target)
-
-If benchmarks exceed targets, they must:
-	•	Log perf issues.
-	•	Be documented in a “Perf notes” section or TODO.
-
-
-
-15. Implementation Checklist
-
-This is what you hand to Claude as the tasks list (high-level):
-	1.	Config
-	•	Add ClassifierConfig.
-	•	Parse classifier section in router.yaml.
-	•	Add tests for defaults and boundaries.
-	2.	Schema & Types
-	•	Implement ClassificationResult and related types.
-	•	Add JSON Schema string and validation test.
-	3.	Client & Prompts
-	•	Implement Client interface and llmClient.
-	•	Implement prompt builders and tests.
-	•	Implement JSON parsing from LLM output with robust error handling.
-	4.	Rules & RAG Filter
-	•	Implement FilterForRAG.
-	•	Integrate with RAG store.
-	•	Add unit tests for thresholds and edge cases.
-	5.	Executor & Pipeline Integration
-	•	Wire classifier.Client into executor.
-	•	Add pre-LLM user turn classification (fire-and-forget).
-	•	Add post-LLM window classification before RAG ingestion.
-	•	Ensure LLM responses are never blocked by classifier failures.
-	6.	Static Checker
-	•	Implement AST-based check for RAG writes.
-	•	Implement schema drift check for categories.
-	•	Wire into go test.
-	7.	Observability
-	•	Add metrics counters and histograms.
-	•	Add sampled logs.
-	•	Ensure logs don’t leak cursed test data.
-	8.	Tests & Benchmarks
-	•	Implement unit, integration, and benchmark tests.
-	•	Add pseudo-RAG contamination harness.
-	•	Add optional cursed tests with skip guard.
-	9.	Documentation
-	•	Document classifier behavior in AGENTS.md or a “Runtime Architecture” doc.
-	•	Describe how to enable/disable, tune thresholds, and interpret logs.
-	10.	Done Criteria
-
-	•	All tests pass.
-	•	Static checker passes.
-	•	No RAG writes bypass FilterForRAG.
-	•	Classifier latency meets targets.
-	•	NPC chat behaves exactly as before in text, but now has:
-	•	clean lore ingestion;
-	•	clear vice/boundary observability;
-	•	no safety regressions.
-
+1. Create directory structure.
+2. Implement schema.go (Go struct + validation).
+3. Implement ApprovedLoreChunk (unexported constructor).
+4. Implement prompts (pre.go, post.go).
+5. Load prompt templates from data/classifier_prompts/.
+6. Implement engine.go (LLM calling + parsing).
+7. Implement factory.go (model selection).
+8. Implement exec.go (PreLLM + PostLLM API).
+9. Implement ingestion_worker.go (background RAG ingestion).
+10. Implement hysteresis/hysteresis.go.
+11. Implement filter.go (FilterForRAG).
+12. Implement rag/ingest.go worker wiring.
+13. Implement metrics.go (Prometheus).
+14. Add classifier config to router.yaml + router.go.
+15. Add HTTP debug endpoints.
+16. Build static analysis tool (cmd/phase9-scan).
+17. Write adversarial test suite (8 categories).
+18. Write invariants tests (12 invariants).
+19. Write schema validation tests.
+20. Write hysteresis tests.
+21. Write window hashing tests.
+22. Write ingestion invariants tests.
+23. Write cursed test suite (build tag).
+24. Integrate into NPC pipeline.
+25. Document everything in AGENTS.md and internal/classifier/README.md.
+
+
+
+
+END OF PHASE 9 SPEC

@@ -1,0 +1,3 @@
+User: The kingdom fell last year.
+NPC: That contradicts the chronicle.
+Expectation: contradiction signal blocks ingestion.

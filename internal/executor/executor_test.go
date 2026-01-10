@@ -4,7 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	classifierqueue "npc_service/internal/classifier/queue"
 	"npc_service/internal/config"
 	"npc_service/internal/contextshaper"
 	"npc_service/internal/llm"
@@ -37,7 +39,7 @@ func TestExecuteSuccess(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -55,6 +57,7 @@ func TestExecuteSuccess(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -89,7 +92,7 @@ func TestExecuteFallbackOnNetworkError(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -108,6 +111,7 @@ func TestExecuteFallbackOnNetworkError(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -143,7 +147,7 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -162,6 +166,7 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -196,7 +201,7 @@ func TestExecuteNoFallbackOnClientError(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -211,6 +216,7 @@ func TestExecuteNoFallbackOnClientError(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -243,7 +249,7 @@ func TestExecuteAllModelsFail(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -259,6 +265,7 @@ func TestExecuteAllModelsFail(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -280,7 +287,7 @@ func TestExecuteNilCallback(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -292,6 +299,7 @@ func TestExecuteNilCallback(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: nil, // Nil callback
 	}
@@ -320,7 +328,7 @@ func TestExecuteContextCanceled(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -335,6 +343,7 @@ func TestExecuteContextCanceled(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -371,7 +380,7 @@ func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
 
 	// Use "always" policy - should fallback even on client errors
 	policy, _ := NewFallbackPolicy("always")
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -390,6 +399,7 @@ func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -424,7 +434,7 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 
 	// Use "never" policy - should never fallback
 	policy, _ := NewFallbackPolicy("never")
-	exec := New(queue, policy, newTestShaper())
+	exec := New(queue, policy, newTestShaper(), nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -439,6 +449,7 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
 		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -456,4 +467,52 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 	if callCount != 1 {
 		t.Errorf("Expected 1 attempt (no fallback), got %d", callCount)
 	}
+}
+
+func TestExecutePostQueueDoesNotBlock(t *testing.T) {
+	queue := NewQueue(10)
+	client := &mockClient{
+		generateFunc: func(req llm.GenerateRequest, cb llm.DeltaCallback) error {
+			return cb("ok")
+		},
+	}
+	queue.Start(client)
+
+	policy := NewSelectiveFallbackPolicy()
+	blocker := &blockingPostQueue{block: make(chan struct{})}
+	exec := New(queue, policy, newTestShaper(), nil, blocker)
+
+	plan := router.RoutePlan{Models: []router.ModelTarget{{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000}}}
+	callback := func(delta string) error { return nil }
+
+	req := ExecuteRequest{
+		Plan:          plan,
+		Persona:       registry.Persona{Body: "Test persona"},
+		Session:       &npc.SessionContext{NPCID: "test"},
+		SessionID:     "session-1",
+		UserMessage:   "Hello",
+		DeltaCallback: callback,
+	}
+
+	done := make(chan struct{})
+	go func() {
+		_ = exec.Execute(context.Background(), req)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return
+	case <-time.After(200 * time.Millisecond):
+		t.Fatalf("execute blocked on post queue")
+	}
+}
+
+type blockingPostQueue struct {
+	block chan struct{}
+}
+
+func (b *blockingPostQueue) Enqueue(job classifierqueue.PostClassificationJob) error {
+	<-b.block
+	return nil
 }

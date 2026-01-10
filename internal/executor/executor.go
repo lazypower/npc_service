@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync/atomic"
 
+	"npc_service/internal/classifier"
+	classifierqueue "npc_service/internal/classifier/queue"
+	"npc_service/internal/context/hysteresis"
 	"npc_service/internal/contextshaper"
 	"npc_service/internal/llm"
 	"npc_service/internal/npc"
@@ -23,22 +27,35 @@ type ExecuteRequest struct {
 	Plan          router.RoutePlan
 	Persona       registry.Persona
 	Session       *npc.SessionContext // pointer to allow mutations by shaper
+	SessionID     string
 	UserMessage   string
 	DeltaCallback llm.DeltaCallback
 }
 
+type PreClassifier interface {
+	Classify(ctx context.Context, window hysteresis.Window3) (classifier.PreClassification, error)
+}
+
+type PostQueue interface {
+	Enqueue(job classifierqueue.PostClassificationJob) error
+}
+
 type executor struct {
-	queue  *LLMQueue
-	policy FallbackPolicy
-	shaper *contextshaper.Shaper
+	queue         *LLMQueue
+	policy        FallbackPolicy
+	shaper        *contextshaper.Shaper
+	preClassifier PreClassifier
+	postQueue     PostQueue
 }
 
 // New creates a new Executor with the given queue, policy, and shaper
-func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper) Executor {
+func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, preClassifier PreClassifier, postQueue PostQueue) Executor {
 	return &executor{
-		queue:  queue,
-		policy: policy,
-		shaper: shaper,
+		queue:         queue,
+		policy:        policy,
+		shaper:        shaper,
+		preClassifier: preClassifier,
+		postQueue:     postQueue,
 	}
 }
 
@@ -53,10 +70,20 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 
 	// Track if any deltas have been emitted (concurrency-safe)
 	var deltaEmitted atomic.Bool
+	var responseBuilder strings.Builder
+
+	// Build window and run pre-classification before shaping
+	if e.preClassifier != nil {
+		window := buildWindow(req.Session, req.UserMessage)
+		if _, err := e.preClassifier.Classify(ctx, window); err != nil {
+			log.Printf("Pre-classifier error session=%s npc=%s: %v", req.SessionID, req.Persona.ID, err)
+		}
+	}
 
 	// Wrap callback to track streaming state
 	wrappedCallback := func(delta string) error {
 		deltaEmitted.Store(true)
+		responseBuilder.WriteString(delta)
 		return req.DeltaCallback(delta)
 	}
 
@@ -92,6 +119,21 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 		err := e.queue.Enqueue(task)
 
 		if err == nil {
+			if e.postQueue != nil && responseBuilder.Len() > 0 {
+				window := buildWindow(req.Session, req.UserMessage)
+				responseText := responseBuilder.String()
+				job := classifierqueue.PostClassificationJob{
+					SessionID: req.SessionID,
+					Window:    window,
+					NPCReply:  responseText,
+					Persona:   req.Persona,
+				}
+				go func(job classifierqueue.PostClassificationJob) {
+					if err := e.postQueue.Enqueue(job); err != nil {
+						log.Printf("Post-classifier enqueue failed session=%s npc=%s: %v", req.SessionID, req.Persona.ID, err)
+					}
+				}(job)
+			}
 			return nil // Success
 		}
 
@@ -124,4 +166,15 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 
 	// Should never reach here
 	return firstErr
+}
+
+func buildWindow(session *npc.SessionContext, userMessage string) hysteresis.Window3 {
+	if session == nil {
+		return hysteresis.NewWindow3(nil)
+	}
+	turns := session.GetTurns()
+	if len(turns) == 0 || turns[len(turns)-1].Role != "user" || turns[len(turns)-1].Text != userMessage {
+		turns = append(turns, npc.Turn{Role: "user", Text: userMessage})
+	}
+	return hysteresis.NewWindow3(turns)
 }

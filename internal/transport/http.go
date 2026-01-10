@@ -18,10 +18,10 @@ import (
 
 // HTTPHandler handles HTTP POST requests for NPC interactions
 type HTTPHandler struct {
-	Store     contextstore.Store
-	Reg       registry.Registry
-	Router    router.Router
-	Executor  executor.Executor
+	Store    contextstore.Store
+	Reg      registry.Registry
+	Router   router.Router
+	Executor executor.Executor
 	// TTS       tts.Streamer // TODO Phase 8: Replace with tts.TTSAdapter
 	AudioDir  string // Directory to store audio files
 	ServerURL string // Base URL for audio file access
@@ -96,7 +96,8 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
-		Session:       &ctxObj,
+		Session:     &ctxObj,
+		SessionID:   req.SessionID,
 		UserMessage: req.Message,
 		DeltaCallback: func(delta string) error {
 			fullResponse += delta
@@ -136,38 +137,38 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // TODO Phase 8 Step 12: Reimplement with tts.TTSAdapter
 func (h *HTTPHandler) generateAudioFile(ctx context.Context, npcID, sessionID, text string) (string, error) {
 	return "", fmt.Errorf("TTS not yet integrated in Phase 8")
-	
+
 	// Old implementation commented out - will be replaced in Step 12
 	// // Ensure audio directory exists
 	// if h.AudioDir == "" {
 	// 	return "", fmt.Errorf("audio directory not configured")
 	// }
-	// 
+	//
 	// if err := os.MkdirAll(h.AudioDir, 0755); err != nil {
 	// 	return "", fmt.Errorf("failed to create audio directory: %w", err)
 	// }
-	// 
+	//
 	// // Generate filename
 	// timestamp := time.Now().Unix()
 	// filename := fmt.Sprintf("%s-%s-%d.pcm", npcID, sessionID, timestamp)
 	// filepath := filepath.Join(h.AudioDir, filename)
-	// 
+	//
 	// // Buffer audio data
 	// var audioBuffer bytes.Buffer
 	// err := h.TTS.Stream(ctx, text, func(chunk []byte) error {
 	// 	_, err := audioBuffer.Write(chunk)
 	// 	return err
 	// })
-	// 
+	//
 	// if err != nil || audioBuffer.Len() == 0 {
 	// 	return "", fmt.Errorf("TTS generation failed or empty")
 	// }
-	// 
+	//
 	// // Write to file
 	// if err := os.WriteFile(filepath, audioBuffer.Bytes(), 0644); err != nil {
 	// 	return "", fmt.Errorf("failed to write audio file: %w", err)
 	// }
-	// 
+	//
 	// // Return URL
 	// url := h.ServerURL + "/audio/" + filename
 	// return url, nil

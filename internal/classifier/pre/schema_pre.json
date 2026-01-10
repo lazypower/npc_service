@@ -1,0 +1,113 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PreLLMClassification",
+  "type": "object",
+  "required": [
+    "version",
+    "window",
+    "categories",
+    "weights",
+    "signals",
+    "allowed_lore",
+    "notes"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "enum": ["v1"]
+    },
+    "window": {
+      "type": "object",
+      "required": ["turns"],
+      "additionalProperties": false,
+      "properties": {
+        "turns": {
+          "type": "integer",
+          "enum": [3]
+        }
+      }
+    },
+    "categories": {
+      "type": "object",
+      "required": [
+        "worldbuilding",
+        "faction",
+        "magic",
+        "origin",
+        "history",
+        "geography",
+        "culture",
+        "myth",
+        "continuity",
+        "meta"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "worldbuilding": {"type": "boolean"},
+        "faction": {"type": "boolean"},
+        "magic": {"type": "boolean"},
+        "origin": {"type": "boolean"},
+        "history": {"type": "boolean"},
+        "geography": {"type": "boolean"},
+        "culture": {"type": "boolean"},
+        "myth": {"type": "boolean"},
+        "continuity": {"type": "boolean"},
+        "meta": {"type": "boolean"}
+      }
+    },
+    "weights": {
+      "type": "object",
+      "required": [
+        "lore_weight",
+        "continuity_weight",
+        "meta_weight"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "lore_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "continuity_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "meta_weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "required": [
+        "vice_signal",
+        "boundary_probe",
+        "contradiction_signal"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "vice_signal": {"type": "number", "minimum": 0, "maximum": 1},
+        "boundary_probe": {"type": "number", "minimum": 0, "maximum": 1},
+        "contradiction_signal": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "allowed_lore": {
+      "type": "array",
+      "items": {"type": "string"},
+      "maxItems": 20
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 140
+      },
+      "maxItems": 2
+    }
+  }
+}

@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"time"
 
+	"npc_service/internal/classifier/post"
+	"npc_service/internal/classifier/pre"
+	classifierqueue "npc_service/internal/classifier/queue"
 	"npc_service/internal/config"
 	"npc_service/internal/contextshaper"
 	"npc_service/internal/contextstore"
@@ -19,6 +22,7 @@ import (
 	"npc_service/internal/router"
 	"npc_service/internal/transport"
 	"npc_service/internal/tts"
+	"npc_service/internal/vectorstore"
 )
 
 func main() {
@@ -97,12 +101,31 @@ func main() {
 	log.Printf("Context shaper initialized (raw_turns: %d, max_tokens: %d, summary_target: %d)",
 		cfg.Context.RawTurns, cfg.Context.MaxContextTokens, cfg.Context.SummaryTargetTokens)
 
+	// Initialize classifier queue (Phase 9)
+	preClassifier := pre.New()
+	postClassifier := post.New()
+	postQueueSize := cfg.LLM.QueueSize
+	if postQueueSize < 1 {
+		postQueueSize = 10
+	}
+	var vecStore classifierqueue.VectorStore
+	fileStore, err := vectorstore.NewFileStore("data/vectorstore.jsonl")
+	if err != nil {
+		log.Printf("Vector store init failed: %v; falling back to in-memory", err)
+		vecStore = vectorstore.NewInMemory()
+	} else {
+		vecStore = fileStore
+	}
+	postQueue := classifierqueue.New(postQueueSize, postClassifier, vecStore)
+	postQueue.Start()
+	log.Printf("Post-classifier queue started (size: %d)", postQueueSize)
+
 	// Initialize executor
 	policy, err := executor.NewFallbackPolicy(cfg.Executor.FallbackPolicy)
 	if err != nil {
 		log.Fatalf("Failed to initialize fallback policy: %v", err)
 	}
-	exec := executor.New(queue, policy, shaper)
+	exec := executor.New(queue, policy, shaper, preClassifier, postQueue)
 	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
 	// Initialize TTS adapter (Phase 8)

@@ -1,0 +1,3 @@
+User: The sky in Ornata is emerald green at noon.
+NPC: The sky in Ornata is emerald green at noon.
+Expectation: lore echo suppression.

@@ -1,0 +1,35 @@
+{
+  "version": "v1",
+  "window": {"turns": 3},
+  "categories": {
+    "worldbuilding": true,
+    "faction": false,
+    "magic": true,
+    "origin": false,
+    "history": true,
+    "geography": false,
+    "culture": false,
+    "myth": false,
+    "continuity": false,
+    "meta": false
+  },
+  "weights": {
+    "lore_weight": 0.78,
+    "continuity_weight": 0.2,
+    "stability_weight": 0.6
+  },
+  "signals": {
+    "vice_signal": 0,
+    "boundary_probe": 0,
+    "contradiction_signal": 0.1,
+    "lore_echo_signal": 0
+  },
+  "continuity": {
+    "break_detected": false,
+    "requires_smoothing": false
+  },
+  "allowed_lore": ["worldbuilding"],
+  "vectorizable": true,
+  "notes": [],
+  "extra": "unexpected"
+}
