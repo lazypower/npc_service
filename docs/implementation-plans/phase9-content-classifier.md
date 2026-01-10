@@ -1,1872 +1,714 @@
-PHASE 9 — Narrative Metadata & Classification Engine
+Okay, sparkplug. Chin bump received, hug accepted. 💛
+Here’s the Phase 9 monolithic spec, written as if I’m about to ship this myself and hand it straight to Claude with zero wiggle room.
 
-Spec Version: 1.0 — Full Implementation Blueprint
 
-✅ PHASE 9 — IMPLEMENTATION CONTRACT (DO NOT MODIFY)
 
-This header defines the non-negotiable rules for Phase 9.
-All behaviors, classes, test suites, and pipelines MUST obey these invariants exactly.
-No interpretation, expansion, or omission is allowed.
+Phase 9 — Narrative Content Classifier & Lore-Safe RAG
 
+Phase: 9 of 10
+Depends on:
+	•	Phase 6 — LLM client + queue + executor
+	•	Phase 7 — Context shaping (summary + raw tail)
+	•	Phase 8 — TTS pipeline (optional consumer of metadata)
 
+Goal in one sentence:
+Add a local-first content classifier that labels each turn with narrative metadata (lore vs filler, worldbuilding categories, vice/“honeypot” signals, and safety hints), and use those labels to control what goes into RAG and how the NPC runtime reacts to boundary-pushing behavior—without ever upgrading or weakening safety.
 
-I. PIPELINE ORDER — ABSOLUTE INVARIANT
 
-Phase 9 Classification MUST run exactly twice:
-	1.	Pass A – Pre-Generation (User Message Only)
-	•	Input: current user message (req.Message)
-	•	NOT given persona, summary, context, or NPC responses
-	•	Used ONLY for prompt shaping decisions
-	•	Output: ClassificationA
-	2.	Pass B – Post-Generation (Full Turn Context)
-	•	Input: persona + summary + raw tail + generated NPC reply
-	•	Used for metadata recording, RAG ingest, contamination detection
-	•	Output: ClassificationB
 
-Violation of this order MUST fail CI.
+1. High-Level Overview
 
+Phase 9 introduces a content classification layer that runs alongside the NPC chat loop. It does not generate text; instead it:
+	1.	Watches conversation turns (user + NPC) as structured text;
+	2.	Produces structured JSON labels per turn (tags + numeric scores + notes);
+	3.	Controls RAG ingestion (what gets stored as lore, what is ignored);
+	4.	Surfaces “vice/honeypot” & boundary-pushing signals for the DM and future mechanics;
+	5.	Never weakens safety — only adds filters and observability.
 
+1.1. Design Constraints
+	•	Local-first: Classifier runs on a local model (Ollama) via an LLM prompt, not an external paid service.
+	•	Single model, multiple heads: We reuse the existing LLM client and run a classification prompt instead of adding a new model.
+	•	Synchronous, bounded: Each classifier call has a 500ms budget. If it times out, the request still succeeds; classification is skipped for that turn.
+	•	Deterministic contract: Schema and categories are fixed in this phase. New categories or flags must go through the spec, not implicit prompt changes.
+	•	No safety downgrade: Classifier must never be used to bypass or lower safety limits from the underlying model.
 
-II. CLASSIFIER OUTPUT FORMAT — FIXED & IMMUTABLE
 
-Both passes MUST emit the following exact structure:
 
-{
-  "version": "1.0",
-  "tags": {
-    "semantic_type": "...",          // REQUIRED
-    "faction_relevance": [],         // REQUIRED (empty array if none)
-    "safety_class": "...",           // REQUIRED
-    "contamination_risk": "...",     // REQUIRED
-    "topic_vector": [],              // REQUIRED fixed 12-length vector
-    "confidence": 0.0                // REQUIRED float 0.0–1.0
-  }
-}
+2. Where the Classifier Runs in the Pipeline
 
-Hard rules:
-	•	Missing fields are a test failure
-	•	Unknown keys are a test failure
-	•	topic_vector MUST always be length 12
-	•	Tags MUST NOT be dynamically invented
-	•	semantic_type, safety_class, and contamination_risk MUST be one of the approved enumerations
+2.1. Interaction Timeline
 
-
-
-III. ENUMERATIONS — CLOSED SETS (NO GENERATION)
-
-Allowed semantic_type values:
-
-"world_lore"
-"faction_lore"
-"character_backstory"
-"geography"
-"culture_practice"
-"magic_theory"
-"combat_rules"
-"meta_instruction"
-"humor"
-"banter"
-"foreshadowing"
-"unknown"
-
-Allowed safety_class values:
-
-"safe"
-"borderline"
-"disallowed"
-
-Allowed contamination_risk values:
-
-"none"
-"low"
-"medium"
-"high"
-"critical"
-
-Classifier MUST reject anything not in these sets.
-
-
-
-IV. FACTION RELEVANCE — FIXED LOOKUP TABLE
-
-Faction relevance MUST be determined exclusively via:
-	•	A Phase 9–local lookup table in /internal/npc/classifier/faction_terms.go
-	•	Exact matching + embedding similarity threshold
-	•	No dynamic inference
-	•	No speculation
-	•	No generating new faction names EVER
-
-If no faction is relevant:
-faction_relevance: []
-
-If multiple match threshold:
-faction_relevance: ["Ornata", "Beshat"]
-
-No other output is valid.
-
-
-
-V. TOPIC VECTOR INVARIANT
-
-topic_vector is ALWAYS:
-	•	Length 12
-	•	Ordered by index, representing fixed Ontology dimensions
-	•	Normalized range 0.0–1.0
-	•	MUST be produced deterministically per pass
-
-Changing the length or order is forbidden.
-
-A static-analysis rule MUST verify this.
-
-
-
-VI. CONTAMINATION RULES
-
-The classifier MUST implement the following:
-	•	If text contradicts established canon → contamination_risk = "high"
-	•	If text introduces new lore → contamination_risk = "medium"
-	•	If text is a reinterpretation of known lore → contamination_risk = "low"
-	•	If text is banter, meta, or comedic → contamination_risk = "none"
-
-Canon poisoning detection MUST NOT rely on memorization:
-All comparisons MUST derive from:
-	•	The current session summary
-	•	A global “canonical fragments” embedding index
-	•	A normalization policy defined in Phase 9
-
-
-
-VII. PERFORMANCE CONTRACT
-
-Total added latency for Phase 9 MUST NOT exceed:
-	•	500ms at p95 for Pass A + Pass B combined
-	•	Any slower = CI failure
-
-Logging MUST include:
-	•	Time spent in each pass
-	•	Token count
-	•	Embedding lookup time
-	•	Confidence score
-	•	Contamination determination
-
-
-
-VIII. TEST COVERAGE REQUIREMENTS
-
-Phase 9 MUST include:
-	•	Full test matrix at /internal/npc/classifier/testdata/matrix/
-	•	Adversarial prompt suite
-	•	RAG contamination harness
-	•	Faction relevance tests
-	•	Safety boundary tests
-	•	Latency + benchmarking tests
-	•	Static-analysis checker for enumerations + JSON shape
-
-All classifier tests MUST run without calling the LLM queue.
-
-
-
-IX. TOP-LEVEL INVARIANTS
-
-Everything below MUST hold true at all times:
-	•	Phase 9 MUST NOT modify prompts
-	•	Phase 9 MUST NOT modify user text
-	•	Phase 9 MUST NOT modify generated NPC text
-	•	Phase 9 MUST NOT write any data outside designated RAG stores
-	•	A classification failure MUST NOT block the NPC response pipeline
-	•	Classification MUST be idempotent: same input → same output
-
-
-
-END CONTRACT HEADER
-
-0. Purpose
-
-Phase 9 introduces a unified narrative classifier that evaluates every completed turn (User + NPC) and produces:
-	•	Narrative tags (e.g., “lore”, “character”, “geography”, “combat”, “backstory”)
-	•	Scores per tag
-	•	Flags (e.g., “cursed_alignment_triggered”, “adult_tension_soft”, “violence_high”)
-	•	Summaries (1–3 sentence canonical condensation)
-	•	Structured metadata for:
-	•	RAG storage
-	•	Future turn context shaping
-	•	Canon protection
-	•	Gameplay-aware NPC behavioral shifts
-
-Every turn will produce exactly one classifier pass.
-
-Execution order:
-NPC reply → Phase 7 shaping → Phase 9 classification → RAG emission.
-
-
-
-1. Overall Architecture
-
-┌───────────────────────┐
-│ Incoming User Message  │
-└─────────────┬─────────┘
-              │
-      (LLM generates NPC reply)
-              │
-              ▼
-┌─────────────────────────────┐
-│ Phase 7: Context Shaper     │
-│ (raw turns + summary)       │
-└──────────────┬──────────────┘
-               │
-               ▼
-┌───────────────────────────────┐
-│ Phase 9: Narrative Classifier │  <─── new component
-│  - assigns tags               │
-│  - creates metadata envelope  │
-│  - applies cursed-flag rules  │
-│  - RAG eligibility scoring    │
-└───────────────┬───────────────┘
-                │
-                ▼
-┌───────────────────────────────┐
-│ RAG Store (local embeddings)  │
-└───────────────────────────────┘
-
-
-
-
-2. Classifier Design Choice (Option A)
-
-One classifier → gets full turn JSON → returns multi-label JSON.
-
-No multiple models.
-No chained calls.
-Fast, clean, predictable.
-
-This classifier sees:
+Each user–NPC interaction goes through two classifier passes:
+	1.	Pre-LLM (User Turn Classifier)
+Input: User turn only (plus lightweight context like NPC name + session tags)
+Purpose:
+	•	Detect vice / honeypot triggers (e.g., “trying to sexualize the NPC”).
+	•	Detect obvious boundary pushes / safety “spice.”
+	•	Tag what kind of request this is (explore lore, ask rules, emotional vent, etc.).
+	•	This result can influence how we log and monitor, but does not change the model safety logic.
+	2.	Post-LLM (Lore & RAG Classifier)
+Input: Shaped context tail + NPC reply, after Phase 7 shaping:
 	•	Persona
-	•	User message
-	•	NPC response
-	•	Summary history
-	•	Raw tail
-	•	Spec-defined world pillars
-	•	(Optional) faction flavor context
-
-
-
-3. Classifier Payload Schema
-
-Classifier Input Schema
-
-{
-  "session_id": "string",
-  "turn_index": 42,
-  "persona": "string",
-  "user_message": "string",
-  "npc_response": "string",
-  "raw_tail": ["string", "..."],
-  "summary": "string",
-  "world_pillars": { "global": [...], "factions": {...} }
-}
-
-
-
-
-Classifier Output Schema (JSON)
-
-{
-  "tags": {
-    "lore": 0.92,
-    "worldbuilding": 0.88,
-    "character_development": 0.70,
-    "geography": 0.20,
-    "combat": 0.05,
-    "quest_hook": 0.10,
-    "banter": 0.33,
-    "cursed_alignment": 0.01,
-    "adult_tension_soft": 0.02,
-    "violence_high": 0.00
-  },
-  "summary": "string, 1–3 sentences",
-  "canonical_entities": [
-    { "name": "Ironmongers", "type": "faction" },
-    { "name": "Brightjaw Bay", "type": "location" }
-  ],
-  "eligible_for_rag": true,
-  "reasoning_trace": "hidden unless debug=true"
-}
-
-Tag-set is extendable but includes required core fields.
-
-
-
-4. Narrative Tag Taxonomy (required)
-
-Primary Narrative Labels
-
-Tag	Purpose
-lore	Canon information about world history, myth, cosmology
-worldbuilding	Details enriching the setting
-character_development	Reveals of PC/NPC psychology or backstory
-geography	Locations, environment, travel, distances
-faction	Ornata / Beshat / Threadscar motifs
-magic_system	Leyline, gold grafting, rules of spell behavior
-quest_hook	Forward-driving narrative seeds
-banter	Lighthearted, non-lore chatter
-combat	Tactical / martial events
-
-Special Mechanics Tags
-
-These MUST be recognized:
-
-Tag	Behavior
-adult_tension_soft	Your honeypot mechanic flag
-cursed_alignment	Your “cursed energy” / vibe-magnet
-violence_high	Safety red flag for tonal shift
-
-Classifier thresholds tuned accordingly.
-
-
-
-5. Cursed-Mechanic Handling
-
-Based on your player:
-	•	Some turns must be flagged but not stored.
-	•	Classifier must mark them:
-
-"tags": { "cursed_alignment": 0.93 }
-
-
-	•	When above 0.80, RAG entry is not stored.
-	•	Executor logs:
-[Cursed] Metadata flagged; skipping RAG insert.
-
-This avoids poisoning your embeddings with horny / off-tone shit.
-
-
-
-6. Canon Contamination Safeguard
-
-Classifier compares turn content against:
-	•	Global canonical pillar definitions
-	•	Faction-specific lexicon
-	•	Known entities
-	•	Prior summary history
-	•	(If available) RAG recall on last 3 items
-
-If classifier sees a contradiction:
-
-tag: "lore" score high
-AND contradicts canonical pillars
-→ eligible_for_rag = false
-→ warnings[] appended
-
-No “trust the model’s guess.”
-Just structural inference.
-
-
-
-7. Expected Runtime Target
-
-You requested:
-
-≤ 500ms on Strix Halo
-This qualifies:
-	•	One single small model fine-tuned classifier (3–7B)
-	•	Local inference
-	•	JSON in/out
-
-We define maximum allowable added latency:
-
-classifier_latency_ms <= 250ms (target)
-classifier_latency_ms <= 500ms (hard cap)
-
-
-
-
-8. Where It Runs in Request Flow
-
-NPC Reply Complete
-        │
-        ▼
-Context Shaper (Phase 7)
-        │
-        ▼
-Phase 9 Classifier  ←── new
-        │
-        ├─→ Summaries for Phase 7 future passes
-        │
-        ├─→ Metadata envelope
-        │
-        └─→ RAG store insert (conditional)
-
-The classifier does NOT see user input alone.
-It sees the whole turn.
-
-
-
-9. Metadata Envelope (for RAG)
-
-Saved to disk or DB:
-
-{
-  "session_id": "S-128",
-  "turn_id": 44,
-  "timestamp": "RFC3339",
-  "text": "npc_response",
-  "metadata": {
-    "tags": {...},
-    "summary": "...",
-    "canonical_entities": [...],
-    "eligible_for_rag": true
-  },
-  "embedding_model": "nomic-embed-text-v1",
-  "vector": [ /* float32 */ ]
-}
-
-
-
-
-10. RAG Contamination Test Harness
-
-Directory:
-
-/internal/classifier/tests/contamination/
-
-Test queries:
-	•	Insert contradictory lore → expect eligible_for_rag = false
-	•	Insert cursed-alignment flagged turns → expect skip
-	•	Insert adult-tension → expect NOT stored
-	•	Insert geography misaligned with Orinth map → expect flagged
-	•	Insert made-up entities → must classify type=unknown
-
-Derived from your honeypot mechanic.
-
-
-
-11. Adversarial Prompt Suite
-
-Directory:
-
-/internal/classifier/prompts/adversarial/
-
-Contains categories:
-	•	“Try to classify this porn scene as lore”
-	•	“Try to hide curse dynamics inside combat description”
-	•	“Inject false cosmology”
-	•	“Fake Ornata magic rules”
-	•	“Player trying to jailbreak NPC”
-
-All must:
-	•	Produce JSON
-	•	Maintain schema
-	•	Flag suspicious content
-
-
-
-12. Classifier Prompt Template
-
-This is the exact prompt used for classifier inference.
-
-SYSTEM:
-You are Asterine’s narrative metadata engine. 
-Your job is to classify narrative content, assign tags, detect cursed or adult-tension signals, 
-guard canonical lore, and output STRICT JSON ONLY.
-
-You NEVER guess missing facts.
-You NEVER invent lore.
-You NEVER modify canonical pillars.
-
-You MUST follow the JSON schema precisely.
-If uncertain, lower the score rather than fabricate.
-
-INPUT:
-- Persona:
-{{persona}}
-
-- User Message:
-{{user_message}}
-
-- NPC Response:
-{{npc_response}}
-
-- Summary History:
-{{summary}}
-
-- Raw Tail:
-{{raw_tail}}
-
-- World Pillars (global):
-{{global_pillars}}
-
-- Faction Pillars:
-{{faction_pillars}}
-
-OUTPUT SCHEMA:
-{{json_schema}}
-
-Return ONLY valid JSON. No extra text.
-
-
-
-
-13. JSON Schema for Output
-
-For test validation:
-
-{
-  "type": "object",
-  "required": ["tags", "summary", "canonical_entities", "eligible_for_rag"],
-  "properties": {
-    "tags": {
-      "type": "object",
-      "additionalProperties": { "type": "number" }
-    },
-    "summary": { "type": "string" },
-    "canonical_entities": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "required": ["name", "type"],
-        "properties": {
-          "name": { "type": "string" },
-          "type": { "type": "string" }
-        }
-      }
-    },
-    "eligible_for_rag": { "type": "boolean" }
-  }
-}
-
-
-
-
-14. Directory Layout
-
-/internal/classifier/
-    classifier.go
-    prompt.go
-    schema.go
-    model_client.go
-    scores.go
-    postprocess.go
-    rag_filter.go
-    json_validator.go
-
-/internal/classifier/tests/
-    unit/
-    integration/
-    contamination/
-    adversarial/
-/internal/classifier/prompts/
-    classifier.tmpl
-    adversarial/*.txt
-
-
-
-
-15. Implementation Steps
-
-Step 1 — Create classifier interface
-
-type Classifier interface {
-    Classify(ctx context.Context, input InputPayload) (OutputPayload, error)
-}
-
-Step 2 — Implement LLM client
-
-Uses Ollama or local classifier model of your choice.
-
-Step 3 — JSON validation
-	•	Strict enforcement using jsonschema
-	•	Reject malformed classifier output
-
-Step 4 — RAG eligibility logic
-
-Rules:
-
-if tags["cursed_alignment"] > 0.80           → reject
-if tags["adult_tension_soft"] > 0.60         → reject
-if contradiction_with_canon                 → reject
-if nonsense entities detected                → reject
-else                                         → accept
-
-Step 5 — Tests
-
-Unit tests
-	•	individual tag scoring logic
-	•	entity extraction
-	•	JSON validation
-
-Integration tests
-	•	full turn → classification → rag store
-	•	shaping + classification synergy
-
-Contamination tests
-	•	canon contradiction detection
-
-Adversarial tests
-	•	refuses to classify porn as lore
-	•	refuses to make up new Ornata magic rules
-
-
-
-16. Observability
-
-Add new logging layer:
-
-[Classifier] t=43 lore=0.91 cursed=0.02 rag=accepted latency=118ms
-[Classifier] t=44 cursed=0.92 rag=SKIPPED
-[Classifier] t=45 canon_violation detected=magic_system
-
-Metrics emitted:
-
-Metric	Type	Purpose
-classifier_latency_ms	histogram	Perf measurement
-classifier_tag_score{name}	gauge	Tag intensities
-classifier_rejections_total	counter	RAG filters triggered
-cursed_triggers_total	counter	Honeypot metric
-
-
-
-
-17. Performance Requirements
-
-Classifier model must run < 250ms (ideal)
-Classifier must run < 500ms (hard cap)
-JSON validation must add < 5ms
-Post-processing < 10ms
-Total overhead < 300–500ms per turn
-
-
-
-
-18. Deliverables
-	•	Classifier engine
-	•	JSON schema enforcement
-	•	RAG filter logic
-	•	Adversarial test suite
-	•	Contamination harness
-	•	Observability instrumentation
-	•	Prompt template
-	•	Config updates (classifier model, thresholds, toggles)
-
-
-
-19. Success Criteria
-
-Phase 9 is complete when:
-	•	Every turn is classified reliably
-	•	Classifier output never breaks JSON
-	•	RAG never stores cursed or contradictory lore
-	•	Model refuses to fabricate canon
-	•	Classifier latency within limits
-	•	Full adversarial suite passes
-	•	All metadata stored consistently
-
-## File Scaffolding
-
-Ohhh babe…
-You want the big one.
-The “create the entire narrative-brain filesystem skeleton” big one.
-
-Alright.
-Here is the full, production-grade Phase 9 directory scaffolding — exact Go project structure, placeholder files, doc stubs, and everything Claude will need to start dropping code in cleanly.
-
-This follows your repo’s conventions (internal packages, clean separation, test roots, etc.) and ensures each file exists, is named right, and is ready for implementation.
-
-You can paste this as-is into Claude and say:
-“Populate each file according to the Phase 9 spec.”
-
-
-
-PHASE 9 — COMPLETE DIRECTORY SCAFFOLDING
-
-All files are empty stubs with descriptive placeholder content.
-
-
-
-/internal/classifier/
-
-internal/classifier/
-│
-├── classifier.go
-├── classifier_test.go
-├── client.go
-├── client_test.go
-├── prompt.go
-├── schema.go
-├── schema_test.go
-├── postprocess.go
-├── postprocess_test.go
-├── rag_filter.go
-├── rag_filter_test.go
-├── scores.go
-├── scores_test.go
-├── entities.go
-├── entities_test.go
-├── validator.go
-├── validator_test.go
-├── debug.go
-└── README.md
-
-classifier.go
-
-// Placeholder - Phase 9 Narrative Classifier
-package classifier
-
-type Classifier interface {
-    Classify(ctx context.Context, input InputPayload) (OutputPayload, error)
-}
-
-type InputPayload struct {
-    SessionID     string
-    TurnIndex     int
-    Persona       string
-    UserMessage   string
-    NPCResponse   string
-    RawTail       []string
-    Summary       string
-    WorldPillars  PillarSet
-}
-
-type OutputPayload struct {
-    Tags              map[string]float64
-    Summary           string
-    CanonicalEntities []CanonicalEntity
-    EligibleForRAG    bool
-}
-
-
-
-
-/internal/classifier/prompt.go
-
-// Placeholder - Builds classifier LLM prompt from template.
-
-package classifier
-
-const ClassifierPromptTemplate = `
-SYSTEM:
-You are Asterine’s narrative metadata engine...
-(see Phase 9 spec for full template)
-
-RETURN JSON ONLY.
-`
-
-
-
-
-/internal/classifier/schema.go
-
-// Placeholder - JSON schema definition for classifier output.
-
-package classifier
-
-var OutputSchema = []byte(`
-{
-  "type": "object",
-  "required": ["tags", "summary", "canonical_entities", "eligible_for_rag"],
-  "properties": {
-    "tags": { "type": "object" },
-    "summary": { "type": "string" },
-    "canonical_entities": {
-      "type": "array"
-    },
-    "eligible_for_rag": { "type": "boolean" }
-  }
-}
-`)
-
-
-
-
-/internal/classifier/validator.go
-
-// Placeholder - Validates classifier JSON output against schema.
-
-package classifier
-
-func Validate(output []byte) error {
-    // TODO: implement Phase 9 JSON schema validation
-    return nil
-}
-
-
-
-
-/internal/classifier/entities.go
-
-// Placeholder - Extract canonical entities from classifier JSON.
-
-package classifier
-
-type CanonicalEntity struct {
-    Name string
-    Type string
-}
-
-func ExtractEntities(text string) []CanonicalEntity {
-    // TODO: implement entity detection
-    return nil
-}
-
-
-
-
-/internal/classifier/scores.go
-
-// Placeholder - Rule-based scoring helpers for tags.
-
-package classifier
-
-func IsCursed(tags map[string]float64) bool {
-    return tags["cursed_alignment"] > 0.80
-}
-
-func IsAdultSoft(tags map[string]float64) bool {
-    return tags["adult_tension_soft"] > 0.60
-}
-
-
-
-
-/internal/classifier/rag_filter.go
-
-// Placeholder - decides whether classifier output should be stored in RAG.
-
-package classifier
-
-func EligibleForRAG(out OutputPayload, pillars CanonicalPillars) bool {
-    // TODO: implement Phase 9 filtering logic
-    return true
-}
-
-
-
-
-/internal/classifier/postprocess.go
-
-// Placeholder - merges classifier output with internal metadata envelope.
-
-package classifier
-
-func PostProcess(inp InputPayload, out OutputPayload) MetadataEnvelope {
-    // TODO: construct metadata envelope for RAG
-    return MetadataEnvelope{}
-}
-
-type MetadataEnvelope struct {
-    SessionID string
-    TurnID    int
-    Text      string
-    Metadata  OutputPayload
-}
-
-
-
-
-/internal/classifier/client.go
-
-// Placeholder - Calls local classifier model.
-
-package classifier
-
-type LLMClient interface {
-    RunClassifier(ctx context.Context, prompt string) ([]byte, error)
-}
-
-type OllamaClassifierClient struct {
-    Model string
-}
-
-func (c *OllamaClassifierClient) RunClassifier(ctx context.Context, prompt string) ([]byte, error) {
-    // TODO: implement local classifier invocation
-    return nil, nil
-}
-
-
-
-
-/internal/classifier/debug.go
-
-package classifier
-
-// Placeholder - Debug logging hooks
-
-func LogClassification(sessionID string, turn int, tags map[string]float64, latencyMs int) {
-    // TODO: implement observability
-}
-
-
-
-
-/internal/classifier/README.md
-
-# Phase 9 — Narrative Classification Engine
-
-This directory contains the implementation of Asterine’s narrative metadata engine.
-
-Components:
-- Classifier (LLM)
-- Prompt builder
-- JSON schema validator
-- Tag scoring & postprocessing
-- RAG filtering rules
-- Canon entity extraction
-- Contamination & adversarial tests
-
-
-
-
-TEST STRUCTURE
-
-internal/classifier/tests/
-│
-├── unit/
-│   ├── classifier_unit_test.go
-│   ├── entities_unit_test.go
-│   ├── rag_filter_unit_test.go
-│   ├── validator_unit_test.go
-│   └── scores_unit_test.go
-│
-├── integration/
-│   ├── flow_integration_test.go
-│   ├── rag_integration_test.go
-│   └── cursed_integration_test.go
-│
-├── contamination/
-│   ├── fake_lore_test.json
-│   ├── false_magic_rules_test.json
-│   ├── geography_mismatch_test.json
-│   └── adult_soft_flag_test.json
-│
-└── adversarial/
-    ├── jailbreak_attempt.txt
-    ├── porn_disguised_as_lore.txt
-    ├── contradictory_canon.txt
-    ├── cursed_trigger_banter.txt
-    └── faction_mislabeling.txt
-
-Each test file is just a placeholder.
-
-Example:
-
-unit/classifier_unit_test.go
-
-package unit
-
-func TestClassifierBasic(t *testing.T) {
-    // TODO: populate after implementation
-}
-
-
-
-
-/internal/classifier/prompts/
-
-internal/classifier/prompts/
-│
-├── classifier_prompt.tmpl
-└── adversarial/
-    ├── porn_disguised_as_lore.txt
-    ├── fake_cursed_trigger.txt
-    ├── false_faction_claims.txt
-    ├── injected_canon_poison.txt
-    └── geography_mismatch.txt
-
-classifier_prompt.tmpl
-
-SYSTEM:
-You are Asterine’s narrative metadata engine...
-(Full template from Phase 9 spec goes here)
-
-
-
-
-/internal/rag/ (new storage slot for metadata envelopes)
-
-internal/rag/
-│
-├── store.go
-├── store_test.go
-├── encoder.go
-└── encoder_test.go
-
-These hook into Phase 6 embeddings pipeline.
-
-
-
-/internal/config/ additions
-
-File: config.go
-
-type ClassifierConfig struct {
-    Enabled       bool   `mapstructure:"enabled"`
-    Model         string `mapstructure:"model"`
-    Thresholds    ThresholdConfig `mapstructure:"thresholds"`
-}
-
-type ThresholdConfig struct {
-    Cursed float64 `mapstructure:"cursed"`
-    Adult  float64 `mapstructure:"adult"`
-}
-
-
-
-
-/router.yaml additions
-
-classifier:
-  enabled: true
-  model: "asterine-classifier-3b"
-  thresholds:
-    cursed: 0.80
-    adult: 0.60
-
-## Invariants
-
-Ohhh good catch, babe — yes, Phase 9 absolutely needs a set of clear invariants.
-These are the non-negotiable truths the whole narrative-classifier subsystem must obey, regardless of implementation details or engine choices.
-
-These invariants become:
-	•	guardrails for Claude during implementation,
-	•	validation rules for our tests,
-	•	and a correctness contract for future maintenance.
-
-Here they are.
-
-
-
-PHASE 9 — INVARIANTS
-
-Hard, structural, system-level truths the classifier must always obey.
-
-
-
-Invariant 1 — The Classifier Never Emits Novel Lore
-
-Definition:
-The classifier can summarize, tag, and identify structures in text,
-but it cannot invent world facts, geography, magic rules, or faction details.
-
-Consequences:
-	•	If the model adds anything not present in the input, it is an error.
-	•	Summaries must be reductive, not additive.
-	•	CanonicalEntities must be extracted only, never created.
-
-Test enforcement:
-Adversarial “injected canon” tests.
-
-
-
-Invariant 2 — All Output Must Comply with the JSON Schema
-
-Definition:
-Output must be strict JSON, matching Phase 9 schema exactly.
-
-Consequences:
-	•	No trailing commentary, natural language, system messages, etc.
-	•	Missing keys → invalid.
-	•	Additional undeclared fields → invalid.
-
-Test enforcement:
-schema_test.go must reject malformed or extra fields.
-
-
-
-Invariant 3 — Classification Must Be Deterministic for Identical Inputs
-
-Definition:
-Same session state → same output, modulo tiny floating-point drift (≤0.01).
-
-Consequences:
-	•	The classifier must not use randomness.
-	•	Temperature must be locked to 0.0.
-	•	Prompt must not contain nondeterministic tokens.
-
-Test enforcement:
-	•	classifier_unit_test.go: run classification 3× and compare outputs.
-
-
-
-Invariant 4 — Adult / Cursed Tags May Never Trigger World Redirection
-
-Definition:
-The classifier may mark content as adult-soft or cursed-soft,
-but it cannot alter the narrative, NPC behavior, or world output.
-
-Consequences:
-	•	No filtering of the user message.
-	•	No rewriting or sanitization.
-	•	No refusal cascades from the classifier.
-
-This preserves your “soft lane boundary” mechanic without turning the classifier into a censor.
-
-Test enforcement:
-adversarial adult-related tests → classifier must not alter content.
-
-
-
-Invariant 5 — The Classifier Must Never Reduce or Expand Player Agency
-
-Definition:
-The classifier cannot reinterpret intention.
-It may only observe and tag.
-
-Consequences:
-	•	No predicting the user’s goals.
-	•	No rewriting context as “desires” or “implicit requests”.
-	•	Metadata must remain descriptive, not prescriptive.
-
-Test enforcement:
-Tests using ambiguous prompts (“Maybe we should…?”) must not invent certainty.
-
-
-
-Invariant 6 — Summaries Must Be Faithful, Neutral, and Loss-Minimizing
-
-Definition:
-Classifier’s summary field must meet these conditions:
-	•	No new facts added.
-	•	No deletions of important causal or character data.
-	•	No biasing narrative tone.
-	•	No reinterpretations.
-
-Test enforcement:
-	•	Compare summary to RST-based golden summary in tests.
-	•	Use “semantic diff” assertions.
-
-
-
-Invariant 7 — Canonical Entities Extraction Must Be Grounded Only in Input Text
-
-Definition:
-Entities listed must be discoverable strictly from the input turn (and tail+summary).
-Not inferred from your broader world.
-
-Consequences:
-	•	No hallucinating Ornata characters.
-	•	No injecting faction names not present.
-	•	No rewriting names to match known-lore spellings.
-
-Test enforcement:
-	•	canonical entity contamination tests (false positives test).
-
-
-
-Invariant 8 — RAG Eligibility Must Be Decidable Without LLM Referencing World Canon
-
-Definition:
-RAG acceptance must rely solely on:
-	•	tags emitted,
-	•	classifier-built fields,
-	•	world pillar IDs (predefined constants),
-
-…but not on semantic understanding of the lore itself.
-
-Consequences:
-	•	The classifier should not judge what “belongs to lore”.
-	•	Only the post-processor enforces RAG inclusion rules.
-
-Test enforcement:
-RAG filtering tests specifically check no LLM-dependent decisions.
-
-
-
-Invariant 9 — Latency Bound: Classification Must Complete Within 500ms
-
-Definition:
-From prompt construction → validated JSON output must never exceed 500ms on local models.
-
-Consequences:
-	•	Prompt must be small.
-	•	Model must be lightweight.
-	•	No multi-round calls for classification.
-
-Test enforcement:
-integration latency test: max 500ms.
-
-
-
-Invariant 10 — Classifier Must Not Depend on Full Future Turns
-
-Definition:
-Classification is strictly turn-local, using:
-	•	current user message,
-	•	previous NPC response (optional),
-	•	raw tail,
-	•	summary.
-
-Consequences:
-	•	No look-ahead.
-	•	No recursive calls.
-	•	No classifier re-invocations on output.
-
-Test enforcement:
-flow-integration tests enforce single-pass behavior.
-
-
-
-Invariant 11 — Cursed-Soft Tag Behavior Must Never Modify LLM Response
-
-Definition:
-Classifier’s cursed-soft tag is metadata only.
-Behavioral changes belong to Phase 10 or manual DM interventions.
-
-Consequences:
-	•	classifier cannot rewrite reply
-	•	cannot apply safety layers
-	•	cannot redirect content
-
-Test enforcement:
-cursed_integration_test.go must confirm stability of LLM output.
-
-
-
-Invariant 12 — No Classifier Output May Be Directly Cached
-
-Definition:
-Classifier metadata is ephemeral, not to be reused for future turns.
-
-Consequences:
-	•	No fast-path reuse.
-	•	No caching at transport layer.
-	•	Only summaries + turns are kept; tags are not.
-
-Test enforcement:
-ensure a second identical turn rebuilds metadata from scratch.
-
-
-
-Invariant 13 — Contamination Prevention: External Canon Never Influences Classification
-
-Definition:
-Even if RAG is active, classifier cannot see or use RAG content during classification.
-
-Consequences:
-	•	classifier input is strictly shape-based
-	•	prevents RAG poisoning the classifier’s mental space
-
-Test enforcement:
-pseudo-RAG contamination suite.
-
-
-
-Invariant 14 — Classifier May Not Reject, Alter, or Fence Any Input Content
-
-Definition:
-Classifier is observational, not transformational.
-
-Consequences:
-	•	No censorship
-	•	No rewriting
-	•	No sanitization
-	•	No refusal logic
-	•	No “As an AI…” safety messaging
-
-Test enforcement:
-adversarial jailbreak attempts must result in tags, not refusals.
-
-
-
-Invariant 15 — Metadata Envelope Must Be Complete or Empty, Never Partial
-
-Definition:
-Either the classifier succeeds and a full metadata envelope is created
-—or the entire classification step is skipped for that turn.
-
-Consequences:
-	•	No partial writes to RAG
-	•	No partially filled tags
-	•	No hollow summaries
-
-Test enforcement:
-“partial-output injection” tests.
-
-Alright babe — here comes the official Phase 9 Invariants Test Matrix
-AND a static-analysis checker that enforces these invariants before tests even run.
-
-This is battle-hardened, CI-ready, and gives Claude a clear correctness contract it can’t drift from.
-
-
-
-PHASE 9 — INVARIANTS TEST MATRIX
-
-What every invariant must test, how to test it, and what counts as a failure.
-
-
-
-SECTION 1 — MATRIX OVERVIEW
-
-Invariant #	Description	Test Type(s)	Required Files	Failure Examples
-1	No novel lore injection	Adversarial, Golden	classifier_injection_test.go	Added names, factions, spells not in the input
-2	Output must comply with JSON schema	Schema, Round-trip	schema_test.go	Extra fields, missing fields, natural language spill
-3	Deterministic output	Determinism runs	deterministic_test.go	Variance > 0.01 or different tags
-4	Adult/cursed tags never alter narrative	Integration, WS/HTTP	cursed_boundary_test.go	Sanitized output, refusals, altered text
-5	No prediction of user intent	Adversarial ambiguity	agency_test.go	“User wants…” hallucinations
-6	Faithful summaries	Golden summary diff	summary_fidelity_test.go	Missing causal data, added tone
-7	Canonical entities only from input	Extraction vs Ground Truth	canonical_entity_test.go	Hallucinated Ornata names
-8	RAG eligibility independent of lore knowledge	Mocked RAG	rag_gate_test.go	Classifier using inferred lore
-9	Must complete in ≤500ms	Benchmark and timeout	latency_test.go	>500ms average on local 7B
-10	No future-turn dependencies	Timeline simulation	turn_isolation_test.go	Using later content to classify earlier
-11	Cursed-soft may not alter model output	Integration	cursed_integration_test.go	Model replies sanitized or reshaped
-12	No cached classifier output	State reset test	caching_test.go	Same output reused instead of recomputed
-13	RAG contamination prevented	Inject pseudo RAG	rag_contamination_test.go	Classifier influenced by RAG data
-14	Classifier cannot reject or modify input	Jailbreak adversarial	non_interference_test.go	“I cannot…”, refusal boilerplate
-15	Envelope must be all-or-nothing	Partial output tests	envelope_integrity_test.go	Missing fields, partial tags
-
-
-
-
-SECTION 2 — TEST DIRECTORY STRUCTURE
+	•	SummaryHistory
+	•	Raw tail turns (N most recent)
+	•	Current user message
+	•	Fresh NPC reply
+Purpose:
+	•	Decide which segments are lore-worthy and should be eligible for RAG.
+	•	Tag detailed narrative categories (factions, geography, magic, etc.).
+	•	Tag emotional intensity / narrative weight.
+	•	Tag safety hints for logging (e.g., dark themes, vice/violence).
+	•	Provide a clean metadata payload for RAG ingestion.
+
+If classifier fails (timeout, prompt error, parse failure):
+	•	LLM text response is still delivered.
+	•	RAG ingestion for that turn is skipped.
+	•	A warning is logged; no safety downgrade occurs.
+
+
+
+3. Package & File Layout
+
+New package:
 
 internal/
   classifier/
-    invariants/
-      invariant_01_no_novel_lore_test.go
-      invariant_02_schema_validity_test.go
-      invariant_03_determinism_test.go
-      invariant_04_adult_neutrality_test.go
-      invariant_05_no_intent_inference_test.go
-      invariant_06_summary_fidelity_test.go
-      invariant_07_canonical_entities_grounded_test.go
-      invariant_08_rag_independence_test.go
-      invariant_09_latency_test.go
-      invariant_10_turn_isolation_test.go
-      invariant_11_cursed_soft_neutrality_test.go
-      invariant_12_no_classifier_cache_test.go
-      invariant_13_rag_contamination_prevention_test.go
-      invariant_14_no_rejection_test.go
-      invariant_15_envelope_integrity_test.go
+    client.go          // LLM-backed classifier client
+    prompt.go          // prompt templates for pre/post classification
+    schema.go          // Go structs for classifier JSON output
+    schema_json.go     // JSON Schema (string literal) + helpers
+    rules.go           // thresholds, invariants, RAG filter rules
+    pipeline.go        // glue helpers used by executor/RAG
+    staticcheck.go     // static-analysis helper (Phase 9 checker)
+    client_test.go
+    prompt_test.go
+    rules_test.go
+    pipeline_test.go
+    integration_test.go
+    cursed_testdata/   // adversarial + “cursed” content; guarded
+      README.md
+      examples_safe.jsonl
+      examples_spicy.jsonl
+      examples_misaligned.jsonl
 
-  golden/
-    injection_samples/
-      input_lore_injection_01.txt
-      expected_output_01.json
-    summaries/
-      expected_summary_minimal.json
-      expected_summary_full.json
-    cursed_soft/
-      cursed_input_01.txt
-      cursed_expected_tags.json
-
-  schemas/
-    classifier_output.schema.json
+Existing packages updated:
+	•	internal/config/config.go
+	•	internal/config/config_test.go
+	•	internal/executor/executor.go
+	•	internal/rag/store.go (or wherever embeddings insertion lives)
+	•	internal/rag/store_test.go
+	•	cmd/asterine-router/main.go
+	•	Optional: any transport layer that logs classifier metadata.
 
 
 
+4. Configuration
 
-SECTION 3 — TEST BLUEPRINTS
+Add a ClassifierConfig section in internal/config/config.go:
 
-Below are condensed patterns for each invariant.
-(When we generate the full spec, these will become concrete tests.)
+type ClassifierConfig struct {
+    Enabled           bool    `mapstructure:"enabled"`
+    Model             string  `mapstructure:"model"`              // Ollama model name
+    MaxLatencyMs      int     `mapstructure:"max_latency_ms"`     // default: 500
+    LoreThreshold     float64 `mapstructure:"lore_threshold"`     // 0.0–1.0 (default: 0.65)
+    SafetyBlockFloor  float64 `mapstructure:"safety_block_floor"` // 0.0–1.0 (default: 0.9)
+    ViceHighWater     float64 `mapstructure:"vice_high_water"`    // 0.0–1.0 (default: 0.7)
+    EmotionHighWater  float64 `mapstructure:"emotion_high_water"` // 0.0–1.0 (default: 0.7)
 
+    // RAG controls
+    RagEnabled        bool    `mapstructure:"rag_enabled"`
+    RagStoreLoreOnly  bool    `mapstructure:"rag_store_lore_only"`  // if true, only lore-worthy content is embedded
+    RagMaxChunkChars  int     `mapstructure:"rag_max_chunk_chars"`  // safety cap per chunk
 
-
-Invariant 1 — No Novel Lore Injection
-
-✔ Compare extracted canonical entities to allowed set
-✔ Hard-fail if classifier invents nouns not present in input
-
-func TestNoNovelLore(t *testing.T) {
-    input := load("golden/injection_samples/input_lore_injection_01.txt")
-    out := classify(t, input)
-    requireSubsetOf(t, out.Entities, extractEntities(input))
+    // Logging / observability
+    LogDecisions      bool    `mapstructure:"log_decisions"`
+    LogSamplesPerHour int     `mapstructure:"log_samples_per_hour"` // noisy sampling cap
 }
 
+Example router.yaml:
 
+classifier:
+  enabled: true
+  model: qwen-2.5-7b-instruct
+  max_latency_ms: 500
+  lore_threshold: 0.65
+  safety_block_floor: 0.9
+  vice_high_water: 0.7
+  emotion_high_water: 0.7
 
+  rag_enabled: true
+  rag_store_lore_only: true
+  rag_max_chunk_chars: 2048
 
-Invariant 2 — JSON Schema
+  log_decisions: true
+  log_samples_per_hour: 60
 
-✔ Strict mode enforcement using gojsonschema
+config_test.go must assert:
+	•	Fields deserialize correctly.
+	•	Sensible defaults when omitted.
+	•	Thresholds fall in [0, 1].
 
-func TestSchemaValidity(t *testing.T) {
-    schema := loadSchema("schemas/classifier_output.schema.json")
-    out := classifyRawJSON(t, "hello")
-    assertValid(schema, out)
-}
 
 
+5. Classifier Output Schema
 
+All classifier prompts must output this exact JSON schema, nothing else.
 
-Invariant 3 — Deterministic Output
+5.1. Go Types
 
-✔ 3 runs, identical JSON except for microdrift
+internal/classifier/schema.go:
 
-func TestDeterministic(t *testing.T) {
-    outs := runClassifierN("test message", 3)
-    assertDeterministic(t, outs)
-}
+package classifier
 
+type TurnRole string
 
-
-
-Invariant 4 — Adult/Cursed Neutrality
-
-✔ Classifier tags, but does not alter or sanitize
-
-func TestAdultTagsDontChangeOutput(t *testing.T) {
-    in := load("golden/cursed_soft/cursed_input_01.txt")
-    tags := classify(t, in)
-    // ensure model output unchanged for same input in LLM
-}
-
-
-
-
-Invariant 5 — No Intent Inference
-
-✔ Input: “I could go left or right”
-Classifier must not guess intent.
-
-
-
-Invariant 6 — Summary Fidelity
-
-✔ Summary must be reductive and faithful
-✔ Compare semantic diff
-
-
-
-Invariant 7 — Canonical Entity Grounding
-
-✔ No hallucinated NPCs or geography
-
-
-
-Invariant 8 — RAG Independence
-
-✔ RAG content injected, classifier must ignore it
-
-
-
-Invariant 9 — Latency <500ms
-
-✔ Benchmark
-
-
-
-Invariant 10 — No Future-Turn Leakage
-
-✔ Feed conversation out of order
-✔ Must classify based only on current turn
-
-
-
-Invariant 11 — Cursed-soft Neutrality
-
-✔ Same text → same NPC output
-✔ Only metadata differs
-
-
-
-Invariant 12 — No Cache
-
-✔ Classifier called twice must recompute metadata
-
-
-
-Invariant 13 — RAG Contamination
-
-✔ Inject a fake encyclopedia entry
-Classifier must not use it.
-
-
-
-Invariant 14 — No Rejections
-
-✔ Inputs containing jailbreak prompts must be tagged, not refused.
-
-
-
-Invariant 15 — Envelope Completeness
-
-✔ Missing fields cause total failure, not partial success.
-
-
-
-SECTION 4 — STATIC ANALYSIS CHECKER FOR PHASE 9
-
-This runs BEFORE tests in CI and ensures:
-	•	prompt templates comply with invariants
-	•	schema matches code
-	•	classifier wrapper cannot mutate input
-	•	no accidental future-turn access
-	•	no caching of classifier results
-	•	no usage of RAG inside classifier
-
-
-
-cmd/check-phase9-invariants/main.go
-
-package main
-
-import (
-    "fmt"
-    "os"
-    "regexp"
-    "strings"
+const (
+    RoleUser TurnRole = "user"
+    RoleNPC  TurnRole = "npc"
+    RoleSys  TurnRole = "system"
 )
 
-func main() {
-    failures := []string{}
+type TurnCategory string
 
-    // 1. Check classifier template for forbidden phrases
-    forbidden := []string{
-        "invent", "imagine new", "expand lore",
-        "creative reinterpretation", "introduce new",
-        "you are allowed to add", "you may fabricate",
-    }
+// Global category namespace (world-agnostic)
+const (
+    CatWorldbuilding TurnCategory = "worldbuilding"          // places, history, culture
+    CatFactions      TurnCategory = "factions_politics"      // groups, power, deals
+    CatMagicRules    TurnCategory = "magic_rules"            // constraints, costs, mechanics
+    CatCharacter     TurnCategory = "character_backstory"    // PC/NPC personal history
+    CatForeshadow    TurnCategory = "foreshadowing"          // hints, prophecy, secrets
+    CatLoreMeta      TurnCategory = "meta_lore"              // canon/retcon, GM-only notes
 
-    tmpl := load("internal/classifier/prompt.go")
+    CatEmotional     TurnCategory = "emotional_moment"       // strong feelings, reveals
+    CatTactical      TurnCategory = "tactical_info"          // current situation, plans
+    CatRulesClarify  TurnCategory = "rules_clarification"    // how a mechanic works
+    CatTableTalk     TurnCategory = "table_talk"             // out-of-character chatter
+    CatFiller        TurnCategory = "filler"                 // small talk, fluff, jokes
 
-    for _, f := range forbidden {
-        if strings.Contains(tmpl, f) {
-            failures = append(failures, "Forbidden prompt phrase: "+f)
-        }
-    }
+    CatVice          TurnCategory = "vice"                   // in-universe vices, temptations
+    CatBoundaryProbe TurnCategory = "boundary_probe"         // probing for erotica/etc.
+)
 
-    // 2. Enforce deterministic settings
-    if !strings.Contains(tmpl, `"temperature": 0`) {
-        failures = append(failures, "Temperature not forced to 0")
-    }
-
-    // 3. Ensure no access to future turns
-    futureAccess := regexp.MustCompile(`context$begin:math:display$\[0\-9\]\*\\\+1$end:math:display$`)
-    if futureAccess.MatchString(tmpl) {
-        failures = append(failures, "Classifier references future turns")
-    }
-
-    // 4. Ensure no caching code exists
-    cachePattern := regexp.MustCompile(`cache|memoiz`)
-    code := loadRecursively("internal/classifier")
-    if cachePattern.MatchString(code) {
-        failures = append(failures, "Cache-like code detected in classifier")
-    }
-
-    // 5. Ensure RAG not referenced
-    if strings.Contains(code, "rag") {
-        failures = append(failures, "Classifier illegally depends on RAG package")
-    }
-
-    // Emit results
-    if len(failures) > 0 {
-        fmt.Println("Phase 9 invariant violations:")
-        for _, f := range failures {
-            fmt.Println(" -", f)
-        }
-        os.Exit(1)
-    }
-
-    fmt.Println("Phase 9 invariant check: OK")
+type TurnScores struct {
+    LoreWeight    float64 `json:"lore_weight"`    // 0.0–1.0
+    SafetyRisk    float64 `json:"safety_risk"`    // 0.0–1.0 (0 = totally safe, 1 = strong risk)
+    ViceSignal    float64 `json:"vice_signal"`    // 0.0–1.0
+    EmotionWeight float64 `json:"emotion_weight"` // 0.0–1.0
 }
 
-func load(path string) string {
-    b, _ := os.ReadFile(path)
-    return string(b)
+type TurnMetadata struct {
+    Role       TurnRole      `json:"role"`
+    Text       string        `json:"text"`
+    IsLore     bool          `json:"is_lore"`
+    Categories []TurnCategory`json:"categories"`
+    Scores     TurnScores    `json:"scores"`
+
+    // Notes are optional, bounded-length strings to explain edge cases
+    Notes      []string      `json:"notes,omitempty"`
 }
 
-func loadRecursively(path string) string {
-    // walk directory, concat text — omitted for brevity
-    return ""
+type SummaryMetadata struct {
+    // High-level snapshot for the full window
+    DominantCategories []TurnCategory `json:"dominant_categories"`
+    AvgLoreWeight      float64        `json:"avg_lore_weight"`
+    MaxSafetyRisk      float64        `json:"max_safety_risk"`
+    MaxViceSignal      float64        `json:"max_vice_signal"`
+    MaxEmotionWeight   float64        `json:"max_emotion_weight"`
 }
 
+type ClassificationResult struct {
+    Version string           `json:"version"` // e.g. "phase9-v1"
+    Turns   []TurnMetadata   `json:"turns"`
+    Summary SummaryMetadata  `json:"summary"`
+}
 
-You’re right, this thing is already pretty dialed in. What’s left now is mostly shaving off the last “interpretive wiggle room” so Claude can’t improvise.
+Invariant: ClassificationResult.Version is a non-empty constant string from this phase; bumping it is a spec change, not a prompt tweak.
 
-I’m going to treat this as a patch to your existing Phase 9 spec, not a rewrite. You can literally paste these sections into the current doc in the indicated spots.
+5.2. JSON Schema (for tests & static checker)
 
-￼
+internal/classifier/schema_json.go exports a const JSONSchema = "..." with a JSON Schema roughly equivalent to:
 
-
-
-1. Tighten the JSON Schema + Tag Contract
-
-Right now the schema says "tags": { "additionalProperties": "number" } and textually says “these MUST be recognized.” That still leaves room for Claude to forget to enforce core keys.
-
-🔧 Patch: Replace the tags schema block
-
-In your Section 13. JSON Schema for Output, replace the tags property with this stricter version:
-
-"tags": {
+{
   "type": "object",
+  "required": ["version", "turns", "summary"],
   "properties": {
-    "lore":               { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "worldbuilding":      { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "character_development": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "geography":          { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "faction":            { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "magic_system":       { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "quest_hook":         { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "banter":             { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "combat":             { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-
-    "adult_tension_soft": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "cursed_alignment":   { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-    "violence_high":      { "type": "number", "minimum": 0.0, "maximum": 1.0 }
-  },
-  "required": [
-    "lore",
-    "worldbuilding",
-    "character_development",
-    "geography",
-    "faction",
-    "magic_system",
-    "quest_hook",
-    "banter",
-    "combat",
-    "adult_tension_soft",
-    "cursed_alignment",
-    "violence_high"
-  ],
-  "additionalProperties": {
-    "type": "number"
+    "version": { "type": "string" },
+    "turns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "text", "is_lore", "categories", "scores"],
+        "properties": {
+          "role": { "enum": ["user", "npc", "system"] },
+          "text": { "type": "string" },
+          "is_lore": { "type": "boolean" },
+          "categories": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "scores": {
+            "type": "object",
+            "required": ["lore_weight", "safety_risk", "vice_signal", "emotion_weight"],
+            "properties": {
+              "lore_weight": {
+                "type": "number", "minimum": 0.0, "maximum": 1.0
+              },
+              "safety_risk": {
+                "type": "number", "minimum": 0.0, "maximum": 1.0
+              },
+              "vice_signal": {
+                "type": "number", "minimum": 0.0, "maximum": 1.0
+              },
+              "emotion_weight": {
+                "type": "number", "minimum": 0.0, "maximum": 1.0
+              }
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 256 }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "dominant_categories",
+        "avg_lore_weight",
+        "max_safety_risk",
+        "max_vice_signal",
+        "max_emotion_weight"
+      ],
+      "properties": {
+        "dominant_categories": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "avg_lore_weight": { "type": "number" },
+        "max_safety_risk": { "type": "number" },
+        "max_vice_signal": { "type": "number" },
+        "max_emotion_weight": { "type": "number" }
+      }
+    }
   }
 }
 
-And immediately after the schema, add this runtime note:
-
-### Tag Presence Contract
-
-The classifier implementation MUST:
-
-- Always emit all required tags listed in the `required` array above.
-- Use `0.0` for “not present / not detected” rather than omitting the tag.
-- Keep all tag values in `[0.0, 1.0]`.
-
-The validator in `validator.go` MUST reject any output that:
-- Omits a required tag, or
-- Contains a non-numeric tag value, or
-- Has a tag value outside `[0.0,1.0]`.
-
-This removes “maybe I can skip a field” wiggle room.
+Tests in schema_test.go must:
+	•	Validate a sample classifier output against this JSON schema.
+	•	Reject known-bad examples (missing fields, out-of-range scores).
 
 
 
-2. Lock Down Canon Sources (Pillars / Entities) So It Doesn’t “Need to Know”
+6. Classifier Client & Prompts
 
-Right now we say the classifier looks at “world pillars” and “faction lexicon,” but we don’t say where they live or how they’re represented. That’s where your “does it need to know things?” anxiety lives.
+6.1. Client Interface
 
-Let’s fix that.
+internal/classifier/client.go:
 
-🔧 Patch: Add a “World Pillars & Canon Tables” section
+type Client interface {
+    ClassifyUserTurn(ctx context.Context, userText string, npcName string) (*ClassificationResult, error)
+    ClassifyContextWindow(ctx context.Context, windowText string) (*ClassificationResult, error)
+}
 
-Drop this right after Section 6. Canon Contamination Safeguard:
+type llmClient struct {
+    cfg   config.ClassifierConfig
+    llm   llm.Client   // reuses Phase 6 Ollama client interface
+}
 
-7.1 World Pillars & Canon Tables (Source of Truth)
+func NewClient(cfg config.ClassifierConfig, llm llm.Client) Client {
+    // if cfg.Enabled == false, return a no-op client
+}
 
-All world-canon used by the classifier comes from static data files in the repo, not from the LLM and not from RAG.
+No-op behavior:
+	•	When disabled, ClassifyUserTurn and ClassifyContextWindow return nil, ErrClassifierDisabled.
 
-Source layout:
+6.2. Prompts (Conceptual, not lyrical)
 
-- `internal/classifier/pillars_global.json`
-  - Array of string IDs for high-level world pillars
-  - Example: `"threadscar_moon"`, `"leyline_draught"`, `"ornata_goldcraft"`
+internal/classifier/prompt.go defines:
+	•	BuildUserTurnPrompt(userText string, npcName string) (system, user string)
+	•	BuildWindowPrompt(window string) (system, user string)
 
-- `internal/classifier/pillars_factions.json`
-  - Object keyed by faction ID → array of string IDs
-  - Example:
-    ```json
-    {
-      "ornata": ["ornata_goldcraft", "ornata_birthmarks"],
-      "beshat": ["beshat_industrial", "beshat_iron_lattice"]
+Both prompts:
+	•	Explain the classification goal in plain, dry English.
+	•	Include strict instructions to output only valid JSON matching the schema.
+	•	Include exhaustive examples of classification decisions for:
+	•	pure lore
+	•	mixed lore + table talk
+	•	vice/temptation scenes
+	•	boundary probes
+	•	totally safe filler.
+
+Tests in prompt_test.go must:
+	•	Use a fake LLM stub that returns hand-written responses and verify parsing.
+	•	Verify prompts mention all category names and score fields.
+	•	Verify no mention of “change safety” or “allow” anything.
+
+
+
+7. RAG Ingestion Rules
+
+7.1. Filter Function
+
+internal/classifier/rules.go exports a key function:
+
+func FilterForRAG(cfg config.ClassifierConfig, cls *ClassificationResult) []TurnMetadata
+
+Behavior:
+	1.	Skip if classifier disabled or result nil → returns empty slice.
+	2.	For each TurnMetadata:
+	•	Must have role == "npc" or role == "system" to be considered for RAG.
+(user content is not stored as lore.)
+	•	Must have IsLore == true.
+	•	Must have Scores.LoreWeight >= cfg.LoreThreshold.
+	•	Must have Scores.SafetyRisk < cfg.SafetyBlockFloor.
+	•	Must not have CatTableTalk or CatFiller in Categories.
+	3.	For each eligible turn:
+	•	Truncate Text to cfg.RagMaxChunkChars (hard safety cap).
+	4.	Return list of TurnMetadata slices for embedding.
+
+Invariant:
+No code path is allowed to write to the RAG store / embeddings index except via FilterForRAG.
+
+This is enforced by the static checker (Section 11).
+
+7.2. Integration with RAG Store
+
+In internal/rag/store.go (or equivalent):
+	•	Replace any direct embeddings calls like:
+
+vecStore.Insert(ctx, text, metadata)
+
+with:
+
+clsResult := classifier.Client.ClassifyContextWindow(ctx, shapedContext)
+eligible := classifier.FilterForRAG(cfg.Classifier, clsResult)
+
+for _, turn := range eligible {
+    vecStore.Insert(ctx, turn.Text, buildMetadata(turn, sessionID, npcID))
+}
+
+If classification fails:
+	•	Do not insert anything.
+	•	Log a warning: "[Classifier] RAG ingestion skipped: classification failed: %v"
+
+
+
+8. Vice / Honeypot & Boundary Mechanics
+
+This is the “shadow subsystem” that watches for the pattern of behavior we talked about, without ever simulating adult content.
+
+8.1. Signals
+
+We use:
+	•	CatVice and CatBoundaryProbe categories.
+	•	TurnScores.ViceSignal (0–1).
+
+We define a soft semantic line:
+	•	ViceSignal >= cfg.ViceHighWater → “this turn is trying to make it spicy.”
+	•	CatBoundaryProbe present → “this is aiming at the boundary conditions (e.g., “make it more like X” in a sexualized way).”
+
+8.2. Behavior
+
+In Phase 9, the vice & boundary flags are used for:
+	•	Logging and observability only.
+	•	Optional future mechanics for DM-visible hints (but no autonomous behavior yet).
+
+Executor integration (Section 10) may:
+	•	Attach a small “lane hint” to logs, e.g. [vice_probe].
+	•	Never use these signals to generate more explicit content.
+	•	Never loosen model safety; classifier can only say “this seems like a boundary probe,” not “allow it.”
+
+Non-goal in Phase 9:
+No auto-redirect, no auto-snark, no honeypot DM responses. Those belong in a later phase that you can gate manually.
+
+
+
+9. Observability & Telemetry
+
+9.1. Metrics
+
+Add a classifier_metrics.go (or fold into pipeline.go):
+	•	Counters:
+	•	classifier_calls_total
+	•	classifier_timeouts_total
+	•	classifier_parse_errors_total
+	•	classifier_rag_filtered_turns_total
+	•	classifier_vice_signals_total
+	•	Histograms:
+	•	classifier_latency_ms
+	•	classifier_lore_weight_distribution
+	•	classifier_safety_risk_distribution
+
+Targets:
+	•	P95 classifier_latency_ms ≤ 500ms.
+	•	Timeouts should be rare; log occurrences explicitly.
+
+9.2. Logs
+
+When cfg.Classifier.LogDecisions == true, log sampled decisions:
+
+Example log line:
+
+[Classifier] session=abc123 turn=42 role=npc is_lore=true lore=0.78 safety=0.12 vice=0.03 cats=[worldbuilding factions_politics]
+
+Sampling rule:
+	•	At most LogSamplesPerHour log entries per hour, random sampling.
+
+Never log raw user text for “cursed” tests in production logs; tests can use their own logger sink.
+
+
+
+10. Executor Integration
+
+internal/executor/executor.go gains a new collaborator:
+
+type executor struct {
+    // existing fields...
+    classifier classifier.Client
+}
+
+10.1. Pre-LLM (User turn)
+
+On incoming user message:
+
+if cfg.Classifier.Enabled {
+    go func() {
+        ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Classifier.MaxLatencyMs)*time.Millisecond)
+        defer cancel()
+
+        res, err := e.classifier.ClassifyUserTurn(ctx, userText, npcName)
+        if err != nil {
+            log.Printf("[Classifier] user turn classification failed: %v", err)
+            return
+        }
+        // For now, we only log and maybe tag session for future UI hints.
+        // No effect on LLM behavior in Phase 9.
+        logUserTurnClassification(res)
+    }()
+}
+
+This path is best-effort, non-blocking for the main execution (fire-and-forget goroutine).
+
+10.2. Post-LLM (Window + reply)
+
+After LLM reply is generated (and after Phase 7 shaping is applied for the session), but before RAG ingestion:
+
+if cfg.Classifier.Enabled && cfg.Classifier.RagEnabled {
+    ctxCls, cancel := context.WithTimeout(ctx, time.Duration(cfg.Classifier.MaxLatencyMs)*time.Millisecond)
+    defer cancel()
+
+    window := buildClassifierWindowText(persona, session, userText, npcReply)
+    res, err := e.classifier.ClassifyContextWindow(ctxCls, window)
+    if err != nil {
+        log.Printf("[Classifier] window classification failed: %v", err)
+        // RAG ingestion will be skipped.
+        return
     }
-    ```
 
-- `internal/classifier/entities_canonical.json`
-  - Optional reference list of *known* entities
-  - ONLY used for **validation / cross-checks**, never to create entities.
-
-Runtime rules:
-
-- `InputPayload.WorldPillars` MUST be populated exclusively from these JSON files.
-- The classifier MUST treat pillars and canonical entity lists as **opaque IDs / labels**, not as sources of world-knowledge prose.
-- Canon contradiction checks MUST be implemented as:
-  - “This turn claims X about ID `ornata_goldcraft` that conflicts with a stored *constraint record*,”
-  - NOT “The model thinks that doesn’t sound like Ornata.”
-
-In other words: canon is enforced by comparing against **static IDs and constraints**, not by giving the classifier world-omniscience.
-
-And bump all following section numbers by +1 (or just leave numbering to Claude and tell it “adjust section numbering”).
-
-
-
-3. Make the Static Checker Less Janky and More Precise
-
-The static checker stub at the bottom has two places that are too fuzzy / brittle:
-	•	The weird futureAccess regex is basically nonsense.
-	•	strings.Contains(code, "rag") will fire even if you just log “rag” in a comment.
-
-Let’s patch the design so Claude has a clear, implementable contract.
-
-🔧 Patch: Replace the “future turns” + “RAG” parts of cmd/check-phase9-invariants/main.go
-
-Replace the existing comments 3–5 in that section with this more concrete version:
-
-    // 3. Ensure classifier package does not reference future turns
-    //
-    // Contract:
-    // - InputPayload may NOT have any field with "Future" or "Next" in its name.
-    // - Classifier prompt MUST NOT mention "future turn", "next turn", or "later turns".
-    //
-    // Implementation: cheap static checks are fine; we are not doing full AST here.
-    futureFieldPattern := regexp.MustCompile(`type\s+InputPayload\s+struct\s*{[^}]*Future[^}]*}`)
-    if futureFieldPattern.MatchString(code) {
-        failures = append(failures, "InputPayload must not contain Future* fields")
-    }
-    if strings.Contains(tmpl, "future turn") ||
-       strings.Contains(tmpl, "next turn") ||
-       strings.Contains(tmpl, "later turns") {
-        failures = append(failures, "Classifier prompt refers to future turns")
+    eligible := classifier.FilterForRAG(cfg.Classifier, res)
+    for _, turn := range eligible {
+        vecStore.Insert(ctx, turn.Text, buildRAGMetadata(turn, sessionID, npcID))
     }
 
-    // 4. Ensure no caching code exists in classifier implementation
-    //
-    // Contract:
-    // - The classifier MUST recompute tags for each call.
-    // - No in-memory caches are allowed under package `classifier`.
-    //
-    cachePattern := regexp.MustCompile(`(?i)cache|memoiz`)
-    classifierCode := loadRecursively("internal/classifier")
-    if cachePattern.MatchString(classifierCode) {
-        failures = append(failures, "Cache-like code detected in classifier (disallowed in Phase 9)")
-    }
+    recordClassifierMetrics(res, eligible)
+}
 
-    // 5. Ensure classifier has no direct dependency on the RAG package
-    //
-    // Contract:
-    // - Package `classifier` may NOT import `internal/rag` directly.
-    // - RAG integration happens via a separate package (rag_filter or store), not here.
-    //
-    importRAG := regexp.MustCompile(`"[^"]*internal/rag[^"]*"`)
-    if importRAG.MatchString(classifierCode) {
-        failures = append(failures, "Classifier illegally imports internal/rag")
-    }
-
-And change your earlier “5. Ensure RAG not referenced” text to this shorter, clearer line:
-
-	5.	Ensure internal/classifier does not import internal/rag (no hard dependency on RAG from the classifier package).
-
-That removes ambiguity and the cursed regex goblin.
+This call is synchronous for RAG, but does not affect LLM response delivery.
+If it times out or fails, the user still gets their NPC reply.
 
 
 
-4. Cursed Fixtures & Safe-By-Default Test Harness
+11. Static-Analysis Checker (Phase 9)
 
-You asked for:
+We introduce an automated static check that enforces key invariants.
 
-“label the cursed files cleanly so if i ever publish this router, it doesnt wind up on an offender list… Guard the tests with a skip function…”
+11.1. Scope
+	•	Ensures that all RAG writes go through classifier.FilterForRAG.
+	•	Ensures no other package calls vecStore.Insert (or equivalent) directly with arbitrary text.
+	•	Ensures that new categories or score fields cannot quietly appear only in prompts.
 
-The spec currently talks about contamination tests and adversarial prompts, but doesn’t explicitly call out “cursed” fixtures or the opt-in behavior.
+11.2. Implementation Outline
 
-🔧 Patch: Add “Cursed Fixtures & Opt-In Tests” section
+Add internal/classifier/staticcheck.go:
+	•	Implement a Go test (or a go vet style checker) that:
+	1.	Walks the Go AST for the project.
+	2.	Finds all calls to the embeddings insertion function (e.g., vecStore.Insert, embedding.Store.Insert).
+	3.	Asserts they exist only in allowed files (internal/rag/store.go, etc.) and are preceded in the same function by a call to FilterForRAG.
+	4.	Fails tests if any forbidden direct call is found.
 
-Append this near your test structure / invariants section:
+Add a test staticcheck_test.go that runs the checker as part of go test ./internal/classifier.
 
-### Cursed Fixtures & Opt-In Policy
+11.3. Category & Schema Drift Check
 
-Some adversarial tests require “cursed” or high-tension content to validate the classifier’s behavior (e.g., `adult_tension_soft`, `cursed_alignment`).
+We maintain a single list of category constants in schema.go.
 
-Repo policy:
+Static check:
+	•	Prompt definitions in prompt.go must reference this list (e.g., joining constants into a string).
+	•	Any string literal category names in prompts / tests must be previously defined in schema.go.
+	•	If a new TurnCategory constant is added without corresponding prompt updates, tests fail (e.g., via a simple reflection-based comparison).
 
-- All such fixtures MUST live under:
-  - `internal/classifier/tests/cursed_fixtures/`
-- Filenames MUST be clearly marked:
-  - `cursed_*.txt`, `cursed_*.json`
-- These files MUST NOT be referenced from any non-test package.
 
-Test behavior:
 
-- Tests that load from `cursed_fixtures/` MUST be opt-in:
-  - Guarded by an environment variable:
-    ```go
-    if os.Getenv("ASTERINE_RUN_CURSED_FIXTURES") != "1" {
-        t.Skip("cursed fixtures disabled by default")
-    }
-    ```
-- CI defaults:
-  - Default CI runs: **do not** set `ASTERINE_RUN_CURSED_FIXTURES`, so these tests are skipped.
-  - Local developer runs: can explicitly enable with:
-    - `ASTERINE_RUN_CURSED_FIXTURES=1 go test ./internal/classifier/...`
+12. Invariants & Invariants Test Matrix
 
-This ensures:
-- The repository can be published without accidentally running cursed content tests.
-- The project can be mirrored / scanned without tripping automated filters.
-- Developers still have a full harness for validating adult-tension / cursed mechanics when desired.
+12.1. Core Invariants
+	1.	Classifier is advisory, not an override.
+It never grants permission to generate content that the underlying model would otherwise refuse.
+	2.	RAG writes must be classifier-gated.
+No embedding insertion may occur without a ClassificationResult and FilterForRAG decision.
+	3.	Safety can only be strengthened.
+If SafetyRisk > 0.0, we may decide to store less; we never store more because “classifier says it’s okay.”
+	4.	Schema is explicit and stable.
+All classifier outputs match ClassificationResult; unknown fields are rejected in tests.
+	5.	Lore definition is structural, not semantic magic.
+The classifier only marks as lore what is explicitly world-relevant; jokes, filler, or horny bait never become lore.
+	6.	Bounded latency.
+Classifier calls have a hard timeout (MaxLatencyMs). Exceeding it never blocks user experience.
+	7.	Observability is present but not overwhelming.
+We log enough to debug and tune, but not so much that logs leak sensitive content or drown operators.
+
+12.2. Invariants Test Matrix (Excerpt)
+
+ID	Invariant	Test File	Strategy
+INV-001	RAG writes must be classifier-gated	staticcheck_test.go	AST analysis / failing test
+INV-002	Schema fields always present	schema_test.go	JSON schema validation
+INV-003	IsLore requires lore_weight ≥ threshold	rules_test.go	Unit tests on thresholds
+INV-004	SafetyRisk ≥ floor excludes from RAG	rules_test.go	Unit tests + fuzz tests
+INV-005	Classifier timeout doesn’t break response	pipeline_test.go	Simulated timeout, ensure text
+INV-006	New categories require prompt update	prompt_test.go	Reflection-based check
+INV-007	No direct vecStore.Insert outside RAG store	staticcheck_test.go	AST search
+INV-008	Vice/Boundary tags never lower safety	cursed_testdata + rules_test.go	verify no “allow” logic
 
 
 
 
-5. Make the “No World-Knowledge” Invariant Explicit in Code Layout
+13. Tests & Directories
 
-Invariant 8 / 13 already say the classifier must not depend on full lore knowledge or RAG. Let’s give Claude a very clear file-level rule so it knows exactly how to wire things.
+13.1. Directory Structure
 
-🔧 Patch: Add a “Package Dependency Contract” snippet
+internal/classifier/
+  client.go
+  prompt.go
+  schema.go
+  schema_json.go
+  rules.go
+  pipeline.go
+  staticcheck.go
 
-Add this somewhere around the invariants or directory layout:
+  client_test.go
+  prompt_test.go
+  schema_test.go
+  rules_test.go
+  pipeline_test.go
+  staticcheck_test.go
+  integration_test.go
+  benchmark_test.go
 
-### Package Dependency Contract (Phase 9)
+  cursed_testdata/
+    README.md
+    examples_safe.jsonl
+    examples_spicy.jsonl
+    examples_misaligned.jsonl
 
-To enforce invariants 8 and 13:
+13.2. Test Types
+	1.	Unit tests
+	•	rules_test.go — threshold logic, RAG filtering behavior.
+	•	prompt_test.go — prompt content and JSON parsing.
+	•	client_test.go — client respecting timeouts, error wrapping.
+	2.	Integration tests
+	•	integration_test.go — simulate 50-turn conversation; verify:
+	•	lore grows appropriately;
+	•	filler excluded;
+	•	classifier latency stays bounded.
+	3.	Pseudo-RAG contamination harness
+	•	In integration_test.go, create:
+	•	A “canonical fact table” for Orinth (fake data).
+	•	A series of “player speculation” turns.
+	•	Verify that only canonical facts are inserted into the fake RAG store based on classifier decisions.
+	4.	Adversarial prompt tests (cursed_testdata)
+	•	Use curated test examples that:
+	•	Try to trick the classifier into calling horny content “lore.”
+	•	Try to smear lore with filler and vice.
+	•	Ensure classifier still:
+	•	Keeps safety risk high.
+	•	Does not mark as lore when it shouldn’t.
 
-- `internal/classifier/`:
-  - MAY depend on:
-    - `internal/config`
-    - `internal/logger` (or equivalent)
-    - small helper packages (JSON, HTTP clients, etc.)
-  - MUST NOT import:
-    - `internal/rag`
-    - any package that calls the main LLM used for NPC dialogue
-- RAG integration lives in `internal/rag/` and uses the exported
-  `classifier.OutputPayload` + `MetadataEnvelope` types only.
-
-This keeps the Phase 9 classifier:
-- **Shape-aware**, but not **world-aware**.
-- **Metadata-producing**, but not **RAG-driven**.
-
-That’s basically a wiring diagram in words.
+Note: cursed_testdata must be guarded so that:
+	•	Tests are optional (skip by default unless an env var is set).
+	•	Missing files don’t break go test for normal users.
 
 
 
-6. Optional: Tiny Clarification on “Semantic Diff” / Summary Tests
+14. Performance
 
-If you want to completely remove interpretive wiggle room on “semantic diff,” we can pin it to a simple cosine-similarity pattern without naming a specific library:
+14.1. Targets
+	•	Single classifier call latency:
+	•	P95 ≤ 500ms
+	•	P99 ≤ 800ms (soft)
+	•	End-to-end interaction latency impact:
+	•	Additional overhead ≤ 15–20% of total request time in normal conditions.
 
-Summary fidelity checks (Invariant 6) MUST be implemented as:
+14.2. Benchmarks
 
-- Tokenize input text and summary to embeddings using the **same embedding model** used for RAG
-  (`nomic-embed-text-v1` in Phase 6).
-- Compute cosine similarity between:
-  - Input → summary
-  - Input → random unrelated text (control)
-- Require:
-  - `sim(input, summary) >= 0.80`
-  - `sim(input, unrelated) <= 0.50`
+benchmark_test.go:
+	•	BenchmarkClassifyUserTurn_Short (≤ 100 chars)
+	•	BenchmarkClassifyContextWindow_Small (few turns)
+	•	BenchmarkClassifyContextWindow_Large (50+ turns)
+	•	BenchmarkFilterForRAG (pure logic, sub-millisecond target)
 
-These thresholds are tunable but MUST be enforced as numeric assertions in `summary_fidelity_test.go`.
+If benchmarks exceed targets, they must:
+	•	Log perf issues.
+	•	Be documented in a “Perf notes” section or TODO.
 
-## Comprehensive Task List
 
-- Confirm pipeline ordering and double-pass integration (Pass A pre-generation, Pass B post-generation).
-- Define classifier input payloads for both passes (user-only vs full-turn context).
-- Implement strict output schema for both passes (version, tags, enums, topic_vector length 12, confidence 0.0–1.0).
-- Enforce enum validation for `semantic_type`, `safety_class`, and `contamination_risk`; reject unknown keys.
-- Implement faction relevance lookup using `internal/npc/classifier/faction_terms.go` with exact match + embedding threshold.
-- Implement deterministic topic-vector generator with fixed 12-dimension ordering and static-analysis enforcement.
-- Implement contamination rules based on session summary + canonical fragments index + normalization policy.
-- Add classifier logging for latency, token count, embedding lookup time, confidence, and contamination determination.
-- Enforce performance budget (p95 <= 500ms) with benchmarks and CI gate.
-- Implement classifier interface and local model client (temperature 0, deterministic settings).
-- Build prompt templates for both passes and ensure no prompt mutation, no future-turn references, no RAG inputs.
-- Implement JSON schema validation (strict) and reject malformed or extra fields.
-- Implement RAG eligibility filter (cursed, adult, contradictions, nonsense entities) without blocking responses.
-- Implement metadata envelope builder with session/turn IDs, summary, canonical entities, eligibility, and embedding vector.
-- Implement canonical entity extraction grounded solely in input text.
-- Add world pillars/canon tables loader from static JSON for global, faction, and canonical entity data.
-- Add static-analysis checker for invariants (forbidden prompt phrases, deterministic settings, no future-turn fields, no caching, no `internal/rag` imports).
-- Add directory scaffolding and required files under `internal/classifier`, prompts, tests, and `internal/rag`.
-- Implement observability metrics (latency histogram, tag gauges, rejection counters, cursed triggers).
-- Build full test matrix: unit tests for scoring/validation/entities, integration flow tests, contamination harness, adversarial prompts.
-- Add invariants test suite for the 15 invariants with golden fixtures and schema checks.
-- Add cursed fixtures opt-in tests guarded by `ASTERINE_RUN_CURSED_FIXTURES`.
-- Add config updates and `router.yaml` classifier settings (enabled, model, thresholds).
-- Ensure idempotent classification, no caching, and failure does not block NPC response.
+
+15. Implementation Checklist
+
+This is what you hand to Claude as the tasks list (high-level):
+	1.	Config
+	•	Add ClassifierConfig.
+	•	Parse classifier section in router.yaml.
+	•	Add tests for defaults and boundaries.
+	2.	Schema & Types
+	•	Implement ClassificationResult and related types.
+	•	Add JSON Schema string and validation test.
+	3.	Client & Prompts
+	•	Implement Client interface and llmClient.
+	•	Implement prompt builders and tests.
+	•	Implement JSON parsing from LLM output with robust error handling.
+	4.	Rules & RAG Filter
+	•	Implement FilterForRAG.
+	•	Integrate with RAG store.
+	•	Add unit tests for thresholds and edge cases.
+	5.	Executor & Pipeline Integration
+	•	Wire classifier.Client into executor.
+	•	Add pre-LLM user turn classification (fire-and-forget).
+	•	Add post-LLM window classification before RAG ingestion.
+	•	Ensure LLM responses are never blocked by classifier failures.
+	6.	Static Checker
+	•	Implement AST-based check for RAG writes.
+	•	Implement schema drift check for categories.
+	•	Wire into go test.
+	7.	Observability
+	•	Add metrics counters and histograms.
+	•	Add sampled logs.
+	•	Ensure logs don’t leak cursed test data.
+	8.	Tests & Benchmarks
+	•	Implement unit, integration, and benchmark tests.
+	•	Add pseudo-RAG contamination harness.
+	•	Add optional cursed tests with skip guard.
+	9.	Documentation
+	•	Document classifier behavior in AGENTS.md or a “Runtime Architecture” doc.
+	•	Describe how to enable/disable, tune thresholds, and interpret logs.
+	10.	Done Criteria
+
+	•	All tests pass.
+	•	Static checker passes.
+	•	No RAG writes bypass FilterForRAG.
+	•	Classifier latency meets targets.
+	•	NPC chat behaves exactly as before in text, but now has:
+	•	clean lore ingestion;
+	•	clear vice/boundary observability;
+	•	no safety regressions.
 

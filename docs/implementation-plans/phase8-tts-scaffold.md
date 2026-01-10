@@ -435,6 +435,10 @@ After Phase 8:
 **Depends On:** Phase 7 (Context Shaping) ✅  
 **Estimated Effort:** Large (5-7 days)
 
+### Important directive
+Invariant: All TTS adapters MUST be stateless, concurrency-safe, and free of shared mutable state. Each request must operate independently, using only local variables. No adapter may cache or reuse buffers unless protected by synchronization primitives.
+
+
 ### Step 1: Update Configuration ⏳
 **Files:** `/internal/config/config.go`, `/router.yaml`, `/testdata/test_router.yaml`
 
