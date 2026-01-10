@@ -73,6 +73,19 @@ func TestLoad_ValidConfig(t *testing.T) {
 	if cfg.Context.MaxSessions != 1024 {
 		t.Errorf("Context.MaxSessions = %d, want 1024", cfg.Context.MaxSessions)
 	}
+
+	// Verify Phase 7 context shaping config
+	if cfg.Context.RawTurns != 4 {
+		t.Errorf("Context.RawTurns = %d, want 4", cfg.Context.RawTurns)
+	}
+
+	if cfg.Context.MaxContextTokens != 2048 {
+		t.Errorf("Context.MaxContextTokens = %d, want 2048", cfg.Context.MaxContextTokens)
+	}
+
+	if cfg.Context.SummaryTargetTokens != 256 {
+		t.Errorf("Context.SummaryTargetTokens = %d, want 256", cfg.Context.SummaryTargetTokens)
+	}
 }
 
 func TestLoad_NonExistentFile(t *testing.T) {

@@ -19,3 +19,6 @@ context:
   idle_timeout_s: 180
   cleanup_interval_s: 45
   max_sessions: 1024
+  raw_turns: 4
+  max_context_tokens: 2048
+  summary_target_tokens: 256

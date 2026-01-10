@@ -183,7 +183,7 @@ func (h *WSHandler) streamResponse(
 	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
-		Session:     ctxObj,
+		Session:       &ctxObj,
 		UserMessage: req.Message,
 		DeltaCallback: func(delta string) error {
 			// 1. Send text delta

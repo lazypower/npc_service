@@ -100,7 +100,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
-		Session:     ctxObj,
+		Session:       &ctxObj,
 		UserMessage: req.Message,
 		DeltaCallback: func(delta string) error {
 			fullResponse += delta

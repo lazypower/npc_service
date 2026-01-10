@@ -5,12 +5,24 @@ import (
 	"strings"
 	"testing"
 
+	"npc_service/internal/config"
+	"npc_service/internal/contextshaper"
 	"npc_service/internal/llm"
 	"npc_service/internal/llm/ollama"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
 )
+
+// Helper to create a test shaper
+func newTestShaper() *contextshaper.Shaper {
+	cfg := config.ContextConfig{
+		RawTurns:            4,
+		MaxContextTokens:    2048,
+		SummaryTargetTokens: 256,
+	}
+	return contextshaper.New(cfg, &contextshaper.SimpleTokenizer{}, &contextshaper.StubSummarizer{})
+}
 
 func TestExecuteSuccess(t *testing.T) {
 	queue := NewQueue(10)
@@ -25,7 +37,7 @@ func TestExecuteSuccess(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -42,7 +54,7 @@ func TestExecuteSuccess(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -77,7 +89,7 @@ func TestExecuteFallbackOnNetworkError(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -95,7 +107,7 @@ func TestExecuteFallbackOnNetworkError(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -131,7 +143,7 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -149,7 +161,7 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -184,7 +196,7 @@ func TestExecuteNoFallbackOnClientError(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -198,7 +210,7 @@ func TestExecuteNoFallbackOnClientError(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -231,7 +243,7 @@ func TestExecuteAllModelsFail(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -246,7 +258,7 @@ func TestExecuteAllModelsFail(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -268,7 +280,7 @@ func TestExecuteNilCallback(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -279,7 +291,7 @@ func TestExecuteNilCallback(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: nil, // Nil callback
 	}
@@ -308,7 +320,7 @@ func TestExecuteContextCanceled(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -322,7 +334,7 @@ func TestExecuteContextCanceled(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -359,7 +371,7 @@ func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
 
 	// Use "always" policy - should fallback even on client errors
 	policy, _ := NewFallbackPolicy("always")
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -377,7 +389,7 @@ func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}
@@ -412,7 +424,7 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 
 	// Use "never" policy - should never fallback
 	policy, _ := NewFallbackPolicy("never")
-	exec := New(queue, policy)
+	exec := New(queue, policy, newTestShaper())
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -426,7 +438,7 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 	req := ExecuteRequest{
 		Plan:          plan,
 		Persona:       registry.Persona{Body: "Test persona"},
-		Session:       npc.SessionContext{RecentTurns: []npc.Turn{}},
+		Session:       &npc.SessionContext{NPCID: "test"},
 		UserMessage:   "Hello",
 		DeltaCallback: callback,
 	}

@@ -34,6 +34,11 @@ type ContextConfig struct {
 	IdleTimeoutSec     int `mapstructure:"idle_timeout_s"`
 	CleanupIntervalSec int `mapstructure:"cleanup_interval_s"`
 	MaxSessions        int `mapstructure:"max_sessions"`
+	
+	// Phase 7: Context shaping parameters
+	RawTurns            int `mapstructure:"raw_turns"`              // last N turns kept verbatim
+	MaxContextTokens    int `mapstructure:"max_context_tokens"`     // budget for entire prompt
+	SummaryTargetTokens int `mapstructure:"summary_target_tokens"`  // aimed size of summary
 }
 
 type ModelConfig struct {

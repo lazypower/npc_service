@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"npc_service/internal/config"
+	"npc_service/internal/contextshaper"
 	"npc_service/internal/contextstore"
 	"npc_service/internal/executor"
 	"npc_service/internal/llm"
@@ -73,7 +74,7 @@ func main() {
 	testReq := llm.GenerateRequest{
 		Ctx:     testCtx,
 		Persona: registry.Persona{ID: "_health_check_", Body: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "_health"},
 		Target:  router.ModelTarget{Name: "test", Endpoint: cfg.LLM.OllamaEndpoint},
 		Prompt:  "test",
 	}
@@ -89,12 +90,19 @@ func main() {
 	queue.Start(ollamaClient)
 	log.Printf("LLM queue started (size: %d)", cfg.LLM.QueueSize)
 
+	// Initialize context shaper (Phase 7)
+	tokenizer := &contextshaper.SimpleTokenizer{}
+	summarizer := &contextshaper.StubSummarizer{}
+	shaper := contextshaper.New(cfg.Context, tokenizer, summarizer)
+	log.Printf("Context shaper initialized (raw_turns: %d, max_tokens: %d, summary_target: %d)",
+		cfg.Context.RawTurns, cfg.Context.MaxContextTokens, cfg.Context.SummaryTargetTokens)
+
 	// Initialize executor
 	policy, err := executor.NewFallbackPolicy(cfg.Executor.FallbackPolicy)
 	if err != nil {
 		log.Fatalf("Failed to initialize fallback policy: %v", err)
 	}
-	exec := executor.New(queue, policy)
+	exec := executor.New(queue, policy, shaper)
 	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
 	// Initialize TTS

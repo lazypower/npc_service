@@ -16,7 +16,7 @@ type DeltaCallback func(delta string) error
 type GenerateRequest struct {
 	Ctx     context.Context
 	Persona registry.Persona
-	Session npc.SessionContext
+	Session *npc.SessionContext // pointer to allow session mutations
 	Target  router.ModelTarget
 	Prompt  string
 }

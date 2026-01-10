@@ -43,7 +43,7 @@ func TestQueue_SingleTaskCompletes(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     context.Background(),
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "test",
 		},
@@ -103,7 +103,7 @@ func TestQueue_MultipleTasks_FIFO(t *testing.T) {
 				Req: llm.GenerateRequest{
 					Ctx:     context.Background(),
 					Persona: registry.Persona{ID: "test"},
-					Session: npc.SessionContext{},
+					Session: &npc.SessionContext{NPCID: "test"},
 					Target:  router.ModelTarget{Name: "test-model"},
 					Prompt:  "task" + string(rune('0'+id)),
 				},
@@ -154,7 +154,7 @@ func TestQueue_QueueFull(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     context.Background(),
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "task1",
 		},
@@ -171,7 +171,7 @@ func TestQueue_QueueFull(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     context.Background(),
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "task2",
 		},
@@ -187,7 +187,7 @@ func TestQueue_QueueFull(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     context.Background(),
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "task3",
 		},
@@ -228,7 +228,7 @@ func TestQueue_ContextCanceledBeforeStart(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     ctx,
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "test",
 		},
@@ -270,7 +270,7 @@ func TestQueue_WorkerPanicRecovery(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     context.Background(),
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "task1",
 		},
@@ -313,7 +313,7 @@ func TestQueue_ErrorPropagation(t *testing.T) {
 		Req: llm.GenerateRequest{
 			Ctx:     context.Background(),
 			Persona: registry.Persona{ID: "test"},
-			Session: npc.SessionContext{},
+			Session: &npc.SessionContext{NPCID: "test"},
 			Target:  router.ModelTarget{Name: "test-model"},
 			Prompt:  "test",
 		},

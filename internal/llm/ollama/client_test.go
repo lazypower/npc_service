@@ -41,7 +41,7 @@ func TestClient_StreamsMultipleChunks(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test prompt",
 	}
@@ -87,7 +87,7 @@ func TestClient_HandlesLargeSSELines(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test",
 	}
@@ -127,7 +127,7 @@ func TestClient_HandlesMalformedSSE(t *testing.T) {
 			req := llm.GenerateRequest{
 				Ctx:     context.Background(),
 				Persona: registry.Persona{ID: "test"},
-				Session: npc.SessionContext{},
+				Session: &npc.SessionContext{NPCID: "test"},
 				Target:  router.ModelTarget{Name: "test-model"},
 				Prompt:  "test",
 			}
@@ -157,7 +157,7 @@ func TestClient_ReturnsModelMissing(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "missing-model"},
 		Prompt:  "test",
 	}
@@ -185,7 +185,7 @@ func TestClient_ReturnsServerError(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test",
 	}
@@ -208,7 +208,7 @@ func TestClient_ReturnsNetworkError(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test",
 	}
@@ -243,7 +243,7 @@ func TestClient_DetectsModelTimeout(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test",
 	}
@@ -276,7 +276,7 @@ func TestClient_DistinguishesParentCancellation(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     ctx,
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test",
 	}
@@ -331,7 +331,7 @@ func TestClient_AbortsOnCallbackError(t *testing.T) {
 	req := llm.GenerateRequest{
 		Ctx:     context.Background(),
 		Persona: registry.Persona{ID: "test"},
-		Session: npc.SessionContext{},
+		Session: &npc.SessionContext{NPCID: "test"},
 		Target:  router.ModelTarget{Name: "test-model"},
 		Prompt:  "test",
 	}

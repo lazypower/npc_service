@@ -19,6 +19,9 @@ context:
   idle_timeout_s: 120
   cleanup_interval_s: 30
   max_sessions: 512
+  raw_turns: 4                  # last 4 exchanges kept verbatim
+  max_context_tokens: 2048      # budget for entire prompt (Persona + summary + raw turns)
+  summary_target_tokens: 256    # aimed size of summary
 
 executor:
   fallback_policy: "selective"  # Options: "selective", "always", "never"

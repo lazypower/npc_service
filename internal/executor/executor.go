@@ -6,6 +6,7 @@ import (
 	"log"
 	"sync/atomic"
 
+	"npc_service/internal/contextshaper"
 	"npc_service/internal/llm"
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
@@ -21,7 +22,7 @@ type Executor interface {
 type ExecuteRequest struct {
 	Plan          router.RoutePlan
 	Persona       registry.Persona
-	Session       npc.SessionContext
+	Session       *npc.SessionContext // pointer to allow mutations by shaper
 	UserMessage   string
 	DeltaCallback llm.DeltaCallback
 }
@@ -29,13 +30,15 @@ type ExecuteRequest struct {
 type executor struct {
 	queue  *LLMQueue
 	policy FallbackPolicy
+	shaper *contextshaper.Shaper
 }
 
-// New creates a new Executor with the given queue and policy
-func New(queue *LLMQueue, policy FallbackPolicy) Executor {
+// New creates a new Executor with the given queue, policy, and shaper
+func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper) Executor {
 	return &executor{
 		queue:  queue,
 		policy: policy,
+		shaper: shaper,
 	}
 }
 
@@ -59,8 +62,15 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 
 	// Try each model in the plan
 	for i, target := range req.Plan.Models {
-		// Build prompt (simplified for now - production would use persona + context)
-		prompt := buildPrompt(req.Persona, req.Session, req.UserMessage)
+		// Apply context shaping before building prompt
+		// This compacts older turns into summary if needed
+		shapeErr := e.shaper.Shape(ctx, req.Session, req.Persona.Body, req.UserMessage)
+		if shapeErr != nil {
+			return fmt.Errorf("context shaping failed: %w", shapeErr)
+		}
+
+		// Build prompt using shaped context
+		prompt := contextshaper.BuildPrompt(req.Persona.Body, req.Session, req.UserMessage)
 
 		// Create LLM request
 		llmReq := llm.GenerateRequest{
@@ -114,25 +124,4 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) error {
 
 	// Should never reach here
 	return firstErr
-}
-
-// buildPrompt constructs the full LLM prompt from persona, session, and user message
-// STUB: Production implementation would handle token budgets, context truncation, etc.
-func buildPrompt(persona registry.Persona, session npc.SessionContext, userMessage string) string {
-	// Simple prompt construction for now
-	prompt := persona.Body + "\n\n"
-
-	// Add recent turns (if any)
-	for _, turn := range session.RecentTurns {
-		role := "User"
-		if turn.Role == "npc" {
-			role = "Assistant"
-		}
-		prompt += fmt.Sprintf("%s: %s\n", role, turn.Text)
-	}
-
-	// Add current user message
-	prompt += fmt.Sprintf("User: %s\nAssistant:", userMessage)
-
-	return prompt
 }
