@@ -29,9 +29,9 @@ executor:
   fallback_policy: "selective"  # Options: "selective", "always", "never"
 
 routing:
-  default_model: "qwen25-3b"
+  default_model: "qwen2.5:3b"
   models:
-    qwen25-3b:
+    - id: "qwen2.5:3b"
       enabled: true
       endpoint: "http://localhost:11434/v1"
       timeout_ms: 8000

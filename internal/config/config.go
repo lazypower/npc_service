@@ -40,6 +40,7 @@ type ContextConfig struct {
 }
 
 type ModelConfig struct {
+	ID               string `mapstructure:"id"`
 	Enabled          bool   `mapstructure:"enabled"`
 	Endpoint         string `mapstructure:"endpoint"`
 	TimeoutMs        int    `mapstructure:"timeout_ms"`
@@ -49,8 +50,8 @@ type ModelConfig struct {
 }
 
 type RoutingConfig struct {
-	DefaultModel string                 `mapstructure:"default_model"`
-	Models       map[string]ModelConfig `mapstructure:"models"`
+	DefaultModel string        `mapstructure:"default_model"`
+	Models       []ModelConfig `mapstructure:"models"`
 }
 
 type ExecutorConfig struct {
@@ -97,8 +98,8 @@ func LoadDefault() (*Config, error) {
 // ToRouterConfig converts the RoutingConfig to router.Config.
 func (r *RoutingConfig) ToRouterConfig() router.Config {
 	models := make(map[string]router.ModelConfig)
-	for modelID, modelCfg := range r.Models {
-		models[modelID] = router.ModelConfig{
+	for _, modelCfg := range r.Models {
+		models[modelCfg.ID] = router.ModelConfig{
 			Enabled:          modelCfg.Enabled,
 			Endpoint:         modelCfg.Endpoint,
 			TimeoutMs:        modelCfg.TimeoutMs,
