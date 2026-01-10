@@ -10,9 +10,18 @@ asterine-router
 
 # Output of the go coverage tool
 *.out
+coverage.html
 
 # Audio files
 audio/
+
+# Node modules (wscat only)
+node_modules/
+package-lock.json
+
+# Documentation artifacts
+AGENTS.md
+phase*.md
 
 # IDE
 .vscode/
