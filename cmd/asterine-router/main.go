@@ -18,7 +18,7 @@ import (
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
 	"npc_service/internal/transport"
-	// "npc_service/internal/tts" // TODO Phase 8 Step 11
+	"npc_service/internal/tts"
 )
 
 func main() {
@@ -105,12 +105,19 @@ func main() {
 	exec := executor.New(queue, policy, shaper)
 	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
-	// TODO Phase 8 Step 11: Initialize TTS adapter
-	// ttsAdapter, err := tts.NewAdapter(cfg.TTS)
-	// if err != nil {
-	// 	log.Fatalf("Failed to initialize TTS: %v", err)
-	// }
-	log.Printf("TTS not yet integrated (Phase 8 in progress)")
+	// Initialize TTS adapter (Phase 8)
+	var ttsAdapter tts.TTSAdapter
+	if cfg.TTS.Enabled {
+		adapter, err := tts.NewAdapter(cfg.TTS)
+		if err != nil {
+			log.Fatalf("Failed to initialize TTS adapter: %v", err)
+		}
+		ttsAdapter = adapter
+		log.Printf("TTS initialized (engine: %s, format: %s, sample_rate: %d)",
+			cfg.TTS.Engine, cfg.TTS.OutputFormat, cfg.TTS.SampleRate)
+	} else {
+		log.Println("TTS disabled")
+	}
 
 	// Setup WebSocket handler
 	wsHandler := &transport.WSHandler{
@@ -118,7 +125,6 @@ func main() {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
-		// TTS:      ttsAdapter, // TODO Phase 8 Step 11
 	}
 
 	// Setup HTTP fallback handler
@@ -129,15 +135,32 @@ func main() {
 		Reg:       reg,
 		Router:    rtr,
 		Executor:  exec,
-		// TTS:       ttsAdapter, // TODO Phase 8 Step 11
 		AudioDir:  audioDir,
 		ServerURL: serverURL,
+	}
+
+	// Setup TTS endpoints (Phase 8)
+	var httpTTSHandler *transport.HTTPTTSHandler
+	var wsTTSHandler *transport.WSTTSHandler
+	if ttsAdapter != nil {
+		httpTTSHandler = &transport.HTTPTTSHandler{TTS: ttsAdapter}
+		wsTTSHandler = &transport.WSTTSHandler{TTS: ttsAdapter}
 	}
 
 	// Setup HTTP server
 	mux := http.NewServeMux()
 	mux.Handle("/ws/v1", wsHandler)
 	mux.Handle("/v1/interact", httpHandler)
+
+	// TTS endpoints (Phase 8)
+	if httpTTSHandler != nil {
+		mux.Handle("/tts/text", httpTTSHandler)
+		log.Println("TTS HTTP endpoint registered: POST /tts/text")
+	}
+	if wsTTSHandler != nil {
+		mux.Handle("/tts/stream", wsTTSHandler)
+		log.Println("TTS WebSocket endpoint registered: ws:// /tts/stream")
+	}
 
 	// Serve audio files
 	mux.Handle("/audio/", http.StripPrefix("/audio/", http.FileServer(http.Dir(audioDir))))
