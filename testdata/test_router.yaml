@@ -1,0 +1,24 @@
+server:
+  port: 9090
+  read_timeout_ms: 6000
+  write_timeout_ms: 12000
+
+llm:
+  endpoint: "http://test-llm:11434/v1"
+  model: "test-model"
+  timeout_ms: 9000
+  max_persona_tokens: 3000
+  max_context_tokens: 2000
+  system_prompt: "Test system prompt"
+
+tts:
+  enabled: false
+  endpoint: "http://test-tts:8800"
+  timeout_ms: 4000
+  format: "pcm_22000"
+  chunk_size: 2048
+
+context:
+  idle_timeout_s: 180
+  cleanup_interval_s: 45
+  max_sessions: 1024
