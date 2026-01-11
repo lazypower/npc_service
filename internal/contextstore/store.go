@@ -11,8 +11,8 @@ import (
 
 // Store manages session contexts with TTL and LRU eviction
 type Store interface {
-	Get(sessionID, npcID string) (npc.SessionContext, bool)
-	Put(sessionID, npcID string, ctx npc.SessionContext)
+	Get(sessionID, npcID string) (*npc.SessionContext, bool)
+	Put(sessionID, npcID string, ctx *npc.SessionContext)
 	Touch(sessionID, npcID string)
 	Size() int
 	StartSweeper(idleTimeout, interval time.Duration, maxSessions int, stop <-chan struct{})
@@ -20,18 +20,19 @@ type Store interface {
 
 type entry struct {
 	key   string
-	value npc.SessionContext
+	value *npc.SessionContext
 }
 
 type inMemoryStore struct {
 	mu       sync.RWMutex
-	sessions map[string]npc.SessionContext // key: composite (sessionID::npcID)
+	sessions map[string]*npc.SessionContext // key: composite (sessionID::npcID)
 }
 
 // NewInMemoryStore creates a new in-memory context store
 func NewInMemoryStore() Store {
+	sessionContext := make(map[string]*npc.SessionContext)
 	return &inMemoryStore{
-		sessions: make(map[string]npc.SessionContext),
+		sessions: sessionContext,
 	}
 }
 
@@ -40,7 +41,7 @@ func (s *inMemoryStore) key(sessionID, npcID string) string {
 }
 
 // Get retrieves a session context
-func (s *inMemoryStore) Get(sessionID, npcID string) (npc.SessionContext, bool) {
+func (s *inMemoryStore) Get(sessionID, npcID string) (*npc.SessionContext, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ctx, ok := s.sessions[s.key(sessionID, npcID)]
@@ -48,7 +49,7 @@ func (s *inMemoryStore) Get(sessionID, npcID string) (npc.SessionContext, bool) 
 }
 
 // Put stores a session context and updates LastSeen
-func (s *inMemoryStore) Put(sessionID, npcID string, ctx npc.SessionContext) {
+func (s *inMemoryStore) Put(sessionID, npcID string, ctx *npc.SessionContext) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx.LastSeen = time.Now()
@@ -58,15 +59,24 @@ func (s *inMemoryStore) Put(sessionID, npcID string, ctx npc.SessionContext) {
 
 // Touch updates the LastSeen timestamp for a session
 func (s *inMemoryStore) Touch(sessionID, npcID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := s.key(sessionID, npcID)
-	ctx, ok := s.sessions[k]
-	if !ok {
-		return
-	}
-	ctx.LastSeen = time.Now()
-	s.sessions[k] = ctx
+    s.mu.Lock()
+    defer s.mu.Unlock()
+
+    k := s.key(sessionID, npcID)
+    ctxPtr, ok := s.sessions[k]
+    if !ok {
+        return
+    }
+
+    now := time.Now()
+    if !now.After(ctxPtr.LastSeen) {
+        now = ctxPtr.LastSeen.Add(time.Nanosecond)
+    }
+
+    ctxPtr.LastSeen = now
+
+    // DO NOT reassign the pointer
+    // s.sessions[k] = ctxPtr   ← REMOVE THIS
 }
 
 // Size returns the number of sessions currently stored
@@ -106,8 +116,8 @@ func (s *inMemoryStore) sweep(idleTimeout time.Duration, maxSessions int) {
 	now := time.Now()
 
 	// 1) Remove idle sessions
-	for k, ctx := range s.sessions {
-		if now.Sub(ctx.LastSeen) > idleTimeout {
+	for k, ctxPtr := range s.sessions {
+		if now.Sub(ctxPtr.LastSeen) > idleTimeout {
 			delete(s.sessions, k)
 		}
 	}

@@ -222,10 +222,10 @@ func main() {
 	})
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
-	
+
 	// Wrap with CORS middleware for local development
 	handler := cors(mux)
-	
+
 	server := &http.Server{
 		Addr:         addr,
 		Handler:      handler,

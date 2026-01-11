@@ -21,7 +21,7 @@ func TestNewInMemoryStore(t *testing.T) {
 func TestStore_PutAndGet(t *testing.T) {
 	store := NewInMemoryStore()
 
-	ctx := npc.SessionContext{
+	ctx := &npc.SessionContext{
 		NPCID: "arkan",
 		RecentTurns: []npc.Turn{
 			{Role: "user", Text: "Hello"},
@@ -54,8 +54,8 @@ func TestStore_PutAndGet(t *testing.T) {
 func TestStore_CompositeKey(t *testing.T) {
 	store := NewInMemoryStore()
 
-	ctx1 := npc.SessionContext{NPCID: "arkan"}
-	ctx2 := npc.SessionContext{NPCID: "elara"}
+	ctx1 := &npc.SessionContext{NPCID: "arkan"}
+	ctx2 := &npc.SessionContext{NPCID: "elara"}
 
 	// Same session, different NPCs
 	store.Put("session-1", "arkan", ctx1)
@@ -94,11 +94,12 @@ func TestStore_GetNonExistent(t *testing.T) {
 func TestStore_Touch(t *testing.T) {
 	store := NewInMemoryStore()
 
-	ctx := npc.SessionContext{NPCID: "arkan"}
+	ctx := &npc.SessionContext{NPCID: "arkan"}
 	store.Put("session-1", "arkan", ctx)
 
 	// Get initial LastSeen
 	initial, _ := store.Get("session-1", "arkan")
+	initialTime := initial.LastSeen
 	time.Sleep(10 * time.Millisecond)
 
 	// Touch the session
@@ -106,8 +107,9 @@ func TestStore_Touch(t *testing.T) {
 
 	// Get updated LastSeen
 	updated, _ := store.Get("session-1", "arkan")
+	
 
-	if !updated.LastSeen.After(initial.LastSeen) {
+	if !updated.LastSeen.After(initialTime) {
 		t.Error("Touch() did not update LastSeen")
 	}
 }
@@ -138,7 +140,7 @@ func TestStore_Size(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := NewInMemoryStore()
 			for i := 0; i < tt.sessions; i++ {
-				ctx := npc.SessionContext{NPCID: "npc"}
+				ctx := &npc.SessionContext{NPCID: "npc"}
 				store.Put("session-"+string(rune(i)), "npc", ctx)
 			}
 
@@ -152,7 +154,7 @@ func TestStore_Size(t *testing.T) {
 func TestStore_TTLExpiration(t *testing.T) {
 	store := NewInMemoryStore().(*inMemoryStore)
 
-	ctx := npc.SessionContext{NPCID: "arkan"}
+	ctx := &npc.SessionContext{NPCID: "arkan"}
 	store.Put("session-1", "arkan", ctx)
 
 	// Manually set LastSeen to old time
@@ -178,7 +180,7 @@ func TestStore_LRUEviction(t *testing.T) {
 	// Add 5 sessions with staggered LastSeen times
 	now := time.Now()
 	for i := 0; i < 5; i++ {
-		ctx := npc.SessionContext{NPCID: "npc", LastSeen: now.Add(time.Duration(i) * time.Second)}
+		ctx := &npc.SessionContext{NPCID: "npc", LastSeen: now.Add(time.Duration(i) * time.Second)}
 		store.mu.Lock()
 		key := npc.ContextKey("session-"+string(rune('0'+i)), "npc")
 		store.sessions[key] = ctx
@@ -213,7 +215,7 @@ func TestStore_LRUEvictionZeroOrNegativeMax(t *testing.T) {
 
 	// Add 5 sessions
 	for i := 0; i < 5; i++ {
-		ctx := npc.SessionContext{NPCID: "npc"}
+		ctx := &npc.SessionContext{NPCID: "npc"}
 		store.Put("session-"+string(rune('0'+i)), "npc", ctx)
 	}
 
@@ -234,7 +236,7 @@ func TestStore_SweeperGoroutine(t *testing.T) {
 	stopCh := make(chan struct{})
 
 	// Add a session that will expire
-	ctx := npc.SessionContext{NPCID: "arkan"}
+	ctx := &npc.SessionContext{NPCID: "arkan"}
 	store.Put("session-1", "arkan", ctx)
 
 	// Manually set to old time
@@ -275,7 +277,7 @@ func TestStore_SweeperStop(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	// Add session after stop - sweeper shouldn't remove it
-	ctx := npc.SessionContext{NPCID: "arkan"}
+	ctx := &npc.SessionContext{NPCID: "arkan"}
 	store.Put("session-1", "arkan", ctx)
 
 	// Manually set to old time
@@ -305,7 +307,7 @@ func TestStore_ConcurrentAccess(t *testing.T) {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			ctx := npc.SessionContext{NPCID: "npc"}
+			ctx := &npc.SessionContext{NPCID: "npc"}
 			store.Put("session-"+string(rune(id)), "npc", ctx)
 		}(i)
 	}
@@ -339,7 +341,7 @@ func TestStore_ConcurrentAccess(t *testing.T) {
 func TestStore_PutUpdatesNPCID(t *testing.T) {
 	store := NewInMemoryStore()
 
-	ctx := npc.SessionContext{NPCID: "wrong_id"}
+	ctx := &npc.SessionContext{NPCID: "wrong_id"}
 	store.Put("session-1", "correct_id", ctx)
 
 	got, _ := store.Get("session-1", "correct_id")
@@ -357,7 +359,7 @@ func TestStore_RecentTurnsPreserved(t *testing.T) {
 		{Role: "user", Text: "How are you?"},
 	}
 
-	ctx := npc.SessionContext{
+	ctx := &npc.SessionContext{
 		NPCID:       "arkan",
 		RecentTurns: turns,
 	}

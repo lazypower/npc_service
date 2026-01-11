@@ -72,7 +72,7 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Fetch or create session context
 	ctxObj, ok := h.Store.Get(req.SessionID, npcID)
 	if !ok {
-		ctxObj = npc.SessionContext{
+		ctxObj = &npc.SessionContext{
 			NPCID:       npcID,
 			LastSeen:    time.Now(),
 			RecentTurns: nil,
@@ -104,7 +104,7 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fullResponse, err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
-		Session:     &ctxObj,
+		Session:     ctxObj,
 		SessionID:   req.SessionID,
 		UserMessage: req.Text,
 		DeltaCallback: func(delta string) error {

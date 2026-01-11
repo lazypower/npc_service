@@ -182,10 +182,10 @@ func (h *WSHandler) decodeRequest(conn *websocket.Conn) (interactRequest, error)
 }
 
 // prepareSessionContext fetches or creates a session and appends the user turn.
-func (h *WSHandler) prepareSessionContext(sessionID, npcID, userMessage string) npc.SessionContext {
+func (h *WSHandler) prepareSessionContext(sessionID, npcID, userMessage string) *npc.SessionContext {
 	ctxObj, ok := h.Store.Get(sessionID, npcID)
 	if !ok {
-		ctxObj = npc.SessionContext{
+		ctxObj = &npc.SessionContext{
 			NPCID:       npcID,
 			LastSeen:    time.Now(),
 			RecentTurns: nil,
@@ -208,7 +208,7 @@ func (h *WSHandler) streamResponse(
 	conn *websocket.Conn,
 	req interactRequest,
 	persona registry.Persona,
-	ctxObj npc.SessionContext,
+	ctxObj *npc.SessionContext,
 ) (string, error) {
 	// Plan the route
 	plan, err := h.Router.Plan(router.RouteRequest{
@@ -224,7 +224,7 @@ func (h *WSHandler) streamResponse(
 	fullResponse, err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
-		Session:     &ctxObj,
+		Session:     ctxObj,
 		SessionID:   req.SessionID,
 		UserMessage: req.Message,
 		DeltaCallback: func(delta string) error {
