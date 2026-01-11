@@ -33,3 +33,4 @@ phase*.md
 # OS
 .DS_Store
 Thumbs.db
+.opencode

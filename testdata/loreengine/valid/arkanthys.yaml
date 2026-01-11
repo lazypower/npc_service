@@ -1,0 +1,37 @@
+id: arkanthys
+name: Arkanthys
+world: arkanthys
+domain: geography
+category: world
+
+summary:
+  one_liner: A world where reality itself is a contested resource
+  paragraph: Arkanthys is a realm where the fabric of existence has been weakened by ancient conflicts between reality-shapers. The world is divided into stable zones anchored by great cities and wild territories where the laws of nature become negotiable.
+
+canonical_facts:
+  - id: reality-instability
+    text: Large portions of Arkanthys experience varying degrees of reality instability
+  - id: anchor-cities
+    text: Major cities are stabilized by massive reality anchors, ancient artifacts of unknown origin
+  - id: shaper-wars
+    text: Historical records describe devastating wars between reality-shapers in the Second Age
+
+timeline:
+  first_recorded: First Age, Year 1
+  key_epochs:
+    - epoch: first-age-founding
+      description: Establishment of the first reality-anchored settlements
+    - epoch: second-age-shaper-wars
+      description: Catastrophic conflicts between reality-manipulators
+    - epoch: third-age-stabilization
+      description: Discovery and deployment of reality anchor technology
+
+relations:
+  children:
+    - threadscar
+    - anchor-city-prime
+
+tags:
+  - high-fantasy
+  - reality-manipulation
+  - unstable-world

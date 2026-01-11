@@ -1,0 +1,17 @@
+id: duplicate-facts-test
+name: Duplicate Fact IDs Test
+world: test-world
+domain: test-domain
+category: test-category
+
+summary:
+  one_liner: Tests duplicate fact ID detection
+  paragraph: This entity has duplicate fact IDs to test validation.
+
+canonical_facts:
+  - id: fact-one
+    text: First fact with this ID
+  - id: fact-two
+    text: A different fact
+  - id: fact-one
+    text: Duplicate fact ID - should trigger validation error

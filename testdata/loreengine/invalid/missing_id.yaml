@@ -1,0 +1,8 @@
+name: Missing ID Entity
+world: test-world
+domain: test-domain
+category: test-category
+
+summary:
+  one_liner: This entity is missing its ID field
+  paragraph: This is used to test that validation catches missing required fields.
