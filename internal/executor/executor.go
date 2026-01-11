@@ -71,6 +71,12 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 	var deltaEmitted atomic.Bool
 	var firstErr error
 
+	// STEP 1: Append user turn so shaper + classifiers see it
+	req.Session.RecentTurns = append(req.Session.RecentTurns, npc.Turn{
+		Role: "user",
+		Text: req.UserMessage,
+	})
+
 	wrappedCallback := func(delta string) error {
 		deltaEmitted.Store(true)
 		responseBuilder.WriteString(delta)
@@ -128,6 +134,12 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 				// Worker still running or will finish later — don't block streaming
 			}
 
+			// STEP: Append NPC turn BEFORE post-classifier
+			req.Session.RecentTurns = append(req.Session.RecentTurns, npc.Turn{
+				Role: "npc",
+				Text: full,
+			})
+
 			if e.postQueue != nil {
 				window := buildWindow(req.Session, req.UserMessage)
 				job := classifierqueue.PostClassificationJob{
@@ -138,11 +150,6 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 				}
 				go e.postQueue.Enqueue(job)
 			}
-
-			req.Session.RecentTurns = append(req.Session.RecentTurns, npc.Turn{
-				Role: "npc",
-				Text: full,
-			})
 
 			return full, nil
 		}
