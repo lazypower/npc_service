@@ -25,6 +25,23 @@ import (
 	"npc_service/internal/vectorstore"
 )
 
+// cors middleware for local development
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Max-Age", "86400")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
 func main() {
 	log.Println("Starting Asterine Router...")
 
@@ -205,9 +222,13 @@ func main() {
 	})
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
+	
+	// Wrap with CORS middleware for local development
+	handler := cors(mux)
+	
 	server := &http.Server{
 		Addr:         addr,
-		Handler:      mux,
+		Handler:      handler,
 		ReadTimeout:  time.Duration(cfg.Server.ReadTimeoutMs) * time.Millisecond,
 		WriteTimeout: time.Duration(cfg.Server.WriteTimeoutMs) * time.Millisecond,
 	}

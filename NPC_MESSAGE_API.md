@@ -75,6 +75,7 @@ curl -X POST http://localhost:8080/npc/message \
 - Audio is only included if TTS is enabled and available
 - Conversation history is maintained per session
 - All responses are JSON with `Content-Type: application/json`
+- **CORS enabled** - All endpoints support cross-origin requests for local development
 
 ## Error Responses
 
