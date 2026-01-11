@@ -101,7 +101,7 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var fullResponse string
 
-	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
+	fullResponse, err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
 		Session:     &ctxObj,

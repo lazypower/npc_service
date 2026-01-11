@@ -51,64 +51,65 @@ type ollamaRequest struct {
 
 // Generate implements llm.Client.Generate.
 func (c *Client) Generate(req llm.GenerateRequest, cb llm.DeltaCallback) error {
-	// Create child context with timeout (for detecting model stalls)
-	ctx, cancel := context.WithTimeout(req.Ctx, c.timeout)
-	defer cancel()
+    // Child context with timeout
+    ctx, cancel := context.WithTimeout(req.Ctx, c.timeout)
+    defer cancel()
 
-	// Build request payload
-	payload := ollamaRequest{
-		Model:  req.Target.Name,
-		Prompt: req.Prompt,
-		Stream: true,
-	}
+    // Build request
+    payload := ollamaRequest{
+        Model:  req.Target.Name,
+        Prompt: req.Prompt,
+        Stream: true,
+    }
+    payloadBytes, err := json.Marshal(payload)
+    if err != nil {
+        return fmt.Errorf("%w: failed to marshal request: %v", ErrServer, err)
+    }
 
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("%w: failed to marshal request: %v", ErrServer, err)
-	}
+    httpReq, err := http.NewRequestWithContext(ctx, "POST",
+        c.endpoint+"/api/generate", bytes.NewReader(payloadBytes))
+    if err != nil {
+        return fmt.Errorf("%w: failed to create request: %v", ErrServer, err)
+    }
 
-	// Create HTTP request
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.endpoint+"/api/generate", bytes.NewReader(payloadBytes))
-	if err != nil {
-		return fmt.Errorf("%w: failed to create request: %v", ErrServer, err)
-	}
+    httpReq.Header.Set("Content-Type", "application/json")
+    httpReq.Header.Set("Accept", "application/x-ndjson")
 
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "text/event-stream")
+    // Execute
+    resp, err := c.httpClient.Do(httpReq)
+    if err != nil {
+        return c.classifyError(ctx, req.Ctx, err)
+    }
+    defer resp.Body.Close()
 
-	// Execute request
-	resp, err := c.httpClient.Do(httpReq)
-	if err != nil {
-		return c.classifyError(ctx, req.Ctx, err)
-	}
-	defer resp.Body.Close()
+    // HTTP error handling
+    if resp.StatusCode != http.StatusOK {
+        bodyBytes, _ := io.ReadAll(resp.Body)
+        return fmt.Errorf("%w: HTTP %d from Ollama: %s",
+            ErrServer, resp.StatusCode, string(bodyBytes))
+    }
 
-	// Handle HTTP errors
-	if resp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		bodyStr := string(bodyBytes)
+    // Stream NDJSON
+    parser := NewNDJSONParser(resp.Body)
 
-		switch resp.StatusCode {
-		case http.StatusNotFound:
-			// Check if it's a "model not found" error
-			if strings.Contains(bodyStr, "model") && strings.Contains(bodyStr, "not found") {
-				return fmt.Errorf("%w: model %s", ErrModelMissing, req.Target.Name)
-			}
-			return fmt.Errorf("%w: 404 from Ollama: %s", ErrServer, bodyStr)
-		case http.StatusInternalServerError, http.StatusServiceUnavailable, http.StatusBadGateway:
-			return fmt.Errorf("%w: HTTP %d from Ollama: %s", ErrServer, resp.StatusCode, bodyStr)
-		default:
-			return fmt.Errorf("%w: HTTP %d from Ollama: %s", ErrServer, resp.StatusCode, bodyStr)
-		}
-	}
+    for {
+        chunk, err := parser.Next()
 
-	// Parse SSE stream
-	err = parseSSEStream(resp.Body, cb)
-	if err != nil {
-		return c.classifyError(ctx, req.Ctx, err)
-	}
+        if chunk.Delta != "" {
+            if cerr := cb(chunk.Delta); cerr != nil {
+                return cerr
+            }
+        }
 
-	return nil
+        if err == io.EOF {
+            break
+        }
+        if err != nil {
+            return c.classifyError(ctx, req.Ctx, err)
+        }
+    }
+
+    return nil
 }
 
 // classifyError maps low-level errors to typed error sentinels.

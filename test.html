@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Asterine NPC WebSocket Test</title>
+<style>
+  body { font-family: sans-serif; max-width: 650px; margin: 40px auto; }
+  #chat { border: 1px solid #ccc; padding: 10px; height: 400px; overflow-y: auto; }
+  .user { color: #333; margin-bottom: 8px; }
+  .npc { color: #0066cc; margin-bottom: 12px; white-space: pre-wrap; }
+  .sys { color: #999; font-style: italic; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+
+<h2>Asterine NPC WebSocket Test</h2>
+
+<div id="chat"></div>
+
+<input id="input" type="text" placeholder="Say something…" style="width:80%;">
+<button onclick="sendMessage()">Send</button>
+
+<script>
+let sessionID = localStorage.getItem("asterine_session");
+if (!sessionID) {
+    sessionID = crypto.randomUUID();
+    localStorage.setItem("asterine_session", sessionID);
+}
+
+let ws;
+let streamingDiv = null;
+let currentNPCBuffer = "";
+
+// ----------------------
+// WebSocket Connection
+// ----------------------
+function connectWS() {
+    ws = new WebSocket("ws://localhost:8080/ws/v1");
+
+    ws.onopen = () => {
+        appendMessage("sys", "Connected to NPC router.");
+    };
+
+    ws.onmessage = (event) => {
+        try {
+            const data = JSON.parse(event.data);
+            handleServerMessage(data);
+        } catch (e) {
+            appendMessage("sys", "Non-JSON WS message: " + event.data);
+        }
+    };
+
+    ws.onclose = () => {
+        appendMessage("sys", "WebSocket disconnected. Reconnecting in 2s...");
+        setTimeout(connectWS, 2000);
+    };
+
+    ws.onerror = () => {
+        appendMessage("sys", "WebSocket error.");
+    };
+}
+
+connectWS();
+
+// ----------------------
+// UI utilities
+// ----------------------
+function appendMessage(cls, text) {
+    const div = document.createElement("div");
+    div.className = cls;
+    if (cls === "user") div.textContent = "You: " + text;
+    else if (cls === "npc") div.textContent = "NPC: " + text;
+    else div.textContent = text;
+
+    document.getElementById("chat").appendChild(div);
+    div.scrollIntoView();
+}
+
+// ----------------------
+// Sending WS messages
+// ----------------------
+function sendMessage() {
+    const text = document.getElementById("input").value;
+    if (!text || ws.readyState !== WebSocket.OPEN) return;
+
+    appendMessage("user", text);
+
+    const packet = {
+        type: "interact.request",
+        npc: "arkanthys",                 // Default NPC
+        session_id: sessionID,
+        message: text,
+        stream_audio: false
+    };
+
+    ws.send(JSON.stringify(packet));
+    document.getElementById("input").value = "";
+}
+
+// ----------------------
+// STREAMING HANDLERS
+// ----------------------
+function handleServerMessage(msg) {
+    // STREAMING TOKEN CHUNKS
+    if (msg.type === "interact.text") {
+        if (msg.delta) {
+            currentNPCBuffer += msg.delta;
+            updateStreamingNPCBubble(currentNPCBuffer);
+        }
+        return;
+    }
+
+    // END OF STREAM
+    if (msg.type === "interact.done") {
+        finalizeNPCBubble(currentNPCBuffer);
+        currentNPCBuffer = "";
+        return;
+    }
+
+    // FULL NON-STREAMING RESPONSE (rare)
+    if (msg.type === "interact.response") {
+        appendMessage("npc", msg.text || "(no text)");
+        return;
+    }
+
+    // ERROR FROM BACKEND
+    if (msg.type === "error") {
+        appendMessage("sys", "Server error: " + msg.message);
+        return;
+    }
+
+    // Unknown messages show in sys log
+    appendMessage("sys", "Unknown message: " + JSON.stringify(msg));
+}
+
+function updateStreamingNPCBubble(text) {
+    if (!streamingDiv) {
+        streamingDiv = document.createElement("div");
+        streamingDiv.className = "npc";
+        streamingDiv.textContent = "NPC: " + text;
+        document.getElementById("chat").appendChild(streamingDiv);
+    } else {
+        streamingDiv.textContent = "NPC: " + text;
+    }
+    streamingDiv.scrollIntoView();
+}
+
+function finalizeNPCBubble(buffer) {
+    if (!streamingDiv) return;
+    streamingDiv.textContent = "NPC: " + buffer;
+    streamingDiv = null;
+}
+</script>
+
+</body>
+</html>

@@ -3,8 +3,9 @@ package transport
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -150,15 +151,34 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // decodeRequest reads and unmarshals the interact.request from the WebSocket.
 func (h *WSHandler) decodeRequest(conn *websocket.Conn) (interactRequest, error) {
-	var req interactRequest
-	_, data, err := conn.ReadMessage()
-	if err != nil {
-		return req, err
-	}
-	if err := json.Unmarshal(data, &req); err != nil {
-		return req, err
-	}
-	return req, nil
+    var req interactRequest
+
+    // Read only text frames — safe for JSON
+    msgType, data, err := conn.ReadMessage()
+    if err != nil {
+        // True disconnects
+        if websocket.IsCloseError(err,
+            websocket.CloseNormalClosure,
+            websocket.CloseGoingAway,
+            websocket.CloseAbnormalClosure) {
+            return req, err
+        }
+
+        // Other errors are recoverable (e.g. ping/pong/empty frames)
+        log.Printf("Recoverable WS frame error: %v", err)
+        return req, fmt.Errorf("retry")
+    }
+
+    if msgType != websocket.TextMessage {
+        // ignore non-text messages
+        return req, fmt.Errorf("retry")
+    }
+
+    if err := json.Unmarshal(data, &req); err != nil {
+        return req, err
+    }
+
+    return req, nil
 }
 
 // prepareSessionContext fetches or creates a session and appends the user turn.
@@ -201,7 +221,7 @@ func (h *WSHandler) streamResponse(
 
 	var fullResponse string
 
-	err = h.Executor.Execute(ctx, executor.ExecuteRequest{
+	fullResponse, err = h.Executor.Execute(ctx, executor.ExecuteRequest{
 		Plan:        plan,
 		Persona:     persona,
 		Session:     &ctxObj,
