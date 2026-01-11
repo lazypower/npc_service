@@ -62,7 +62,7 @@ func TestExecuteSuccess(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err != nil {
 		t.Fatalf("Expected success, got error: %v", err)
@@ -116,7 +116,7 @@ func TestExecuteFallbackOnNetworkError(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err != nil {
 		t.Fatalf("Expected success after fallback, got error: %v", err)
@@ -171,18 +171,21 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	response, err := exec.Execute(context.Background(), req)
 
-	if err == nil {
-		t.Fatal("Expected error after streaming started, got nil")
+	// New behavior: returns partial response with nil error when streaming has started
+	// The executor tries fallback once (receiving "Partial "), then gives up and returns partial
+	if err != nil {
+		t.Fatalf("Expected nil error (partial response returned), got: %v", err)
 	}
 
-	if !strings.Contains(err.Error(), "generation failed after streaming") {
-		t.Errorf("Expected 'generation failed after streaming' error, got: %v", err)
+	if response != "Partial " {
+		t.Errorf("Expected response 'Partial ', got %q", response)
 	}
 
-	if received != "Partial " {
-		t.Errorf("Expected 'Partial ', got %q", received)
+	// Callback receives "Partial " twice because fallback is attempted once before giving up
+	if received != "Partial Partial " {
+		t.Errorf("Expected callback to receive 'Partial Partial ', got %q", received)
 	}
 }
 
@@ -221,7 +224,7 @@ func TestExecuteNoFallbackOnClientError(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err == nil {
 		t.Fatal("Expected error, got nil")
@@ -270,7 +273,7 @@ func TestExecuteAllModelsFail(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err == nil {
 		t.Fatal("Expected error, got nil")
@@ -304,7 +307,7 @@ func TestExecuteNilCallback(t *testing.T) {
 		DeltaCallback: nil, // Nil callback
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err == nil {
 		t.Fatal("Expected error for nil callback, got nil")
@@ -348,7 +351,7 @@ func TestExecuteContextCanceled(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err == nil {
 		t.Fatal("Expected error, got nil")
@@ -404,7 +407,7 @@ func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err != nil {
 		t.Fatalf("Expected success after fallback, got error: %v", err)
@@ -454,7 +457,7 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 		DeltaCallback: callback,
 	}
 
-	err := exec.Execute(context.Background(), req)
+	_, err := exec.Execute(context.Background(), req)
 
 	if err == nil {
 		t.Fatal("Expected error, got nil")
@@ -496,7 +499,7 @@ func TestExecutePostQueueDoesNotBlock(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		_ = exec.Execute(context.Background(), req)
+		_, _ = exec.Execute(context.Background(), req)
 		close(done)
 	}()
 

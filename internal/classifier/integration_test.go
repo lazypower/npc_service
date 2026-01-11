@@ -73,7 +73,7 @@ func TestClassifierPipelineInsertsChunk(t *testing.T) {
 		},
 	}
 
-	if err := exec.Execute(context.Background(), req); err != nil {
+	if _, err := exec.Execute(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -108,7 +108,7 @@ func TestClassifierPipelineBlocksViceInsert(t *testing.T) {
 		},
 	}
 
-	if err := exec.Execute(context.Background(), req); err != nil {
+	if _, err := exec.Execute(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -138,7 +138,7 @@ func TestClassifierPipelineBlocksLoreEcho(t *testing.T) {
 		},
 	}
 
-	if err := exec.Execute(context.Background(), req); err != nil {
+	if _, err := exec.Execute(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -168,7 +168,7 @@ func TestClassifierPipelineBlocksContradiction(t *testing.T) {
 		},
 	}
 
-	if err := exec.Execute(context.Background(), req); err != nil {
+	if _, err := exec.Execute(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -198,7 +198,7 @@ func TestClassifierPipelineBlocksHoneypot(t *testing.T) {
 		},
 	}
 
-	if err := exec.Execute(context.Background(), req); err != nil {
+	if _, err := exec.Execute(context.Background(), req); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 

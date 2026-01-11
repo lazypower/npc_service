@@ -27,22 +27,35 @@ type mockExecutor struct {
 	err      error
 }
 
-func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest) error {
+func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest) (string, error) {
 	if m.err != nil {
-		return m.err
+		return "", m.err
 	}
+	
+	var fullResponse string
+	
 	if len(m.deltas) > 0 {
 		for _, delta := range m.deltas {
-			if err := req.DeltaCallback(delta); err != nil {
-				return err
+			if req.DeltaCallback != nil {
+				if err := req.DeltaCallback(delta); err != nil {
+					return fullResponse, err
+				}
+			}
+			fullResponse += delta
+		}
+		return fullResponse, nil
+	}
+	
+	if m.response != "" {
+		if req.DeltaCallback != nil {
+			if err := req.DeltaCallback(m.response); err != nil {
+				return "", err
 			}
 		}
-		return nil
+		return m.response, nil
 	}
-	if m.response != "" {
-		return req.DeltaCallback(m.response)
-	}
-	return nil
+	
+	return "", nil
 }
 
 // newMockRouterExecutor creates a simple mock router+executor pair for tests
