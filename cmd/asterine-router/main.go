@@ -170,8 +170,18 @@ func main() {
 		wsTTSHandler = &transport.WSTTSHandler{TTS: ttsAdapter}
 	}
 
+	// Setup simplified NPC message handler
+	npcMessageHandler := &transport.NPCMessageHandler{
+		Store:    store,
+		Reg:      reg,
+		Router:   rtr,
+		Executor: exec,
+		TTS:      ttsAdapter,
+	}
+
 	// Setup HTTP server
 	mux := http.NewServeMux()
+	mux.Handle("/npc/message", npcMessageHandler)
 	mux.Handle("/ws/v1", wsHandler)
 	mux.Handle("/v1/interact", httpHandler)
 
@@ -203,6 +213,7 @@ func main() {
 	}
 
 	log.Printf("Listening on %s", addr)
+	log.Printf("NPC Message endpoint: http://localhost%s/npc/message", addr)
 	log.Printf("WebSocket endpoint: ws://localhost%s/ws/v1", addr)
 	log.Printf("HTTP endpoint: http://localhost%s/v1/interact", addr)
 	log.Printf("Audio files: http://localhost%s/audio/", addr)
