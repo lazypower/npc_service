@@ -112,16 +112,16 @@ func TestClient_HandlesMalformedNDJSON(t *testing.T) {
 		expectError bool
 		errorType   error
 	}{
-	{
-		name:        "invalid JSON - ignored by parser",
-		response:    "{invalid json}\n{\"model\":\"test\",\"done\":true}\n",
-		expectError: false, // Parser ignores malformed lines and continues
-	},
-	{
-		name:        "incomplete JSON - ignored by parser",
-		response:    "{\"response\":\"test\"\n{\"model\":\"test\",\"done\":true}\n",
-		expectError: false, // Parser ignores malformed lines and continues
-	},
+		{
+			name:        "invalid JSON - ignored by parser",
+			response:    "{invalid json}\n{\"model\":\"test\",\"done\":true}\n",
+			expectError: false, // Parser ignores malformed lines and continues
+		},
+		{
+			name:        "incomplete JSON - ignored by parser",
+			response:    "{\"response\":\"test\"\n{\"model\":\"test\",\"done\":true}\n",
+			expectError: false, // Parser ignores malformed lines and continues
+		},
 		{
 			name:        "valid NDJSON (Ollama format)",
 			response:    "{\"model\":\"test\",\"response\":\"OK\",\"done\":false}\n{\"model\":\"test\",\"response\":\"!\",\"done\":true}\n",
@@ -132,11 +132,11 @@ func TestClient_HandlesMalformedNDJSON(t *testing.T) {
 			response:    "{\"model\":\"test\",\"response\":\"OK\",\"done\":false}\n\n{\"model\":\"test\",\"done\":true}\n",
 			expectError: false,
 		},
-	{
-		name:        "stream without done=true - treated as complete on EOF",
-		response:    "{\"model\":\"test\",\"response\":\"incomplete\",\"done\":false}\n",
-		expectError: false, // Current implementation treats EOF as success
-	},
+		{
+			name:        "stream without done=true - treated as complete on EOF",
+			response:    "{\"model\":\"test\",\"response\":\"incomplete\",\"done\":false}\n",
+			expectError: false, // Current implementation treats EOF as success
+		},
 	}
 
 	for _, tt := range tests {

@@ -107,7 +107,6 @@ func TestStore_Touch(t *testing.T) {
 
 	// Get updated LastSeen
 	updated, _ := store.Get("session-1", "arkan")
-	
 
 	if !updated.LastSeen.After(initialTime) {
 		t.Error("Touch() did not update LastSeen")

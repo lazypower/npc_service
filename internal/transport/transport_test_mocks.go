@@ -31,9 +31,9 @@ func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest)
 	if m.err != nil {
 		return "", m.err
 	}
-	
+
 	var fullResponse string
-	
+
 	if len(m.deltas) > 0 {
 		for _, delta := range m.deltas {
 			if req.DeltaCallback != nil {
@@ -45,7 +45,7 @@ func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest)
 		}
 		return fullResponse, nil
 	}
-	
+
 	if m.response != "" {
 		if req.DeltaCallback != nil {
 			if err := req.DeltaCallback(m.response); err != nil {
@@ -54,7 +54,7 @@ func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest)
 		}
 		return m.response, nil
 	}
-	
+
 	return "", nil
 }
 

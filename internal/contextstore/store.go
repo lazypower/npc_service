@@ -59,24 +59,24 @@ func (s *inMemoryStore) Put(sessionID, npcID string, ctx *npc.SessionContext) {
 
 // Touch updates the LastSeen timestamp for a session
 func (s *inMemoryStore) Touch(sessionID, npcID string) {
-    s.mu.Lock()
-    defer s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-    k := s.key(sessionID, npcID)
-    ctxPtr, ok := s.sessions[k]
-    if !ok {
-        return
-    }
+	k := s.key(sessionID, npcID)
+	ctxPtr, ok := s.sessions[k]
+	if !ok {
+		return
+	}
 
-    now := time.Now()
-    if !now.After(ctxPtr.LastSeen) {
-        now = ctxPtr.LastSeen.Add(time.Nanosecond)
-    }
+	now := time.Now()
+	if !now.After(ctxPtr.LastSeen) {
+		now = ctxPtr.LastSeen.Add(time.Nanosecond)
+	}
 
-    ctxPtr.LastSeen = now
+	ctxPtr.LastSeen = now
 
-    // DO NOT reassign the pointer
-    // s.sessions[k] = ctxPtr   ← REMOVE THIS
+	// DO NOT reassign the pointer
+	// s.sessions[k] = ctxPtr   ← REMOVE THIS
 }
 
 // Size returns the number of sessions currently stored

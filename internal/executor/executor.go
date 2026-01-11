@@ -63,137 +63,143 @@ func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, p
 
 // Execute attempts generation using the route plan, with fallback logic
 func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, error) {
-    if req.DeltaCallback == nil {
-        return "", fmt.Errorf("delta callback cannot be nil")
-    }
+	if req.DeltaCallback == nil {
+		return "", fmt.Errorf("delta callback cannot be nil")
+	}
 
-    var responseBuilder strings.Builder
-    var deltaEmitted atomic.Bool
-    var firstErr error
+	var responseBuilder strings.Builder
+	var deltaEmitted atomic.Bool
+	var firstErr error
 
-    wrappedCallback := func(delta string) error {
-        deltaEmitted.Store(true)
-        responseBuilder.WriteString(delta)
-        return req.DeltaCallback(delta)
-    }
+	wrappedCallback := func(delta string) error {
+		deltaEmitted.Store(true)
+		responseBuilder.WriteString(delta)
+		return req.DeltaCallback(delta)
+	}
 
-		if e.preClassifier != nil {
-		    window := buildWindow(req.Session, req.UserMessage)
-		    if _, err := e.preClassifier.Classify(ctx, window); err != nil {
-		        log.Printf("pre-classifier error: %v", err)
-		    }
+	if e.preClassifier != nil {
+		window := buildWindow(req.Session, req.UserMessage)
+		if _, err := e.preClassifier.Classify(ctx, window); err != nil {
+			log.Printf("pre-classifier error: %v", err)
+		}
+	}
+
+	// 1. Shape context
+	if err := e.shaper.Shape(ctx, req.Session, req.Persona.Body, req.UserMessage); err != nil {
+		return "", fmt.Errorf("context shaping failed: %w", err)
+	}
+	prompt := contextshaper.BuildPrompt(req.Persona.Body, req.Session, req.UserMessage)
+
+	for i, target := range req.Plan.Models {
+
+		llmReq := llm.GenerateRequest{
+			Ctx:     ctx,
+			Persona: req.Persona,
+			Session: req.Session,
+			Target:  target,
+			Prompt:  prompt,
 		}
 
-    // 1. Shape context
-    if err := e.shaper.Shape(ctx, req.Session, req.Persona.Body, req.UserMessage); err != nil {
-        return "", fmt.Errorf("context shaping failed: %w", err)
-    }
-    prompt := contextshaper.BuildPrompt(req.Persona.Body, req.Session, req.UserMessage)
+		// 2. Create LLM task with NDJSON parsing
+		task := &LLMTask{
+			Req:      llmReq,
+			Callback: wrappedCallback,
+			ResultCh: make(chan error, 1),
+		}
 
-    for i, target := range req.Plan.Models {
+		err := e.queue.Enqueue(task)
 
-        llmReq := llm.GenerateRequest{
-            Ctx:     ctx,
-            Persona: req.Persona,
-            Session: req.Session,
-            Target:  target,
-            Prompt:  prompt,
-        }
+		if err == nil {
+			full := responseBuilder.String()
 
-        // 2. Create LLM task with NDJSON parsing
-        task := &LLMTask{
-            Req:      llmReq,
-            Callback: wrappedCallback,
-            ResultCh: make(chan error, 1),
-        }
+			// Do NOT require non-empty string for success.
+			// If deltaEmitted is true, we treat it as a valid response.
+			if !deltaEmitted.Load() {
+				return "", fmt.Errorf("LLM returned no streamed output")
+			}
 
-        err := e.queue.Enqueue(task)
-
-				if err == nil {
-				    full := responseBuilder.String()
-
-						// Do NOT require non-empty string for success.
-						// If deltaEmitted is true, we treat it as a valid response.
-						if !deltaEmitted.Load() {
-						    return "", fmt.Errorf("LLM returned no streamed output")
-						}
-				
-						// Non-blocking read of worker completion
-						select {
-						case workerErr := <-task.ResultCh:
-						    if workerErr != nil {
-						        log.Printf("worker reported error after streaming: %v", workerErr)
-						    }
-						default:
-						    // Worker still running or will finish later — don't block streaming
-						}
-
-				    if e.postQueue != nil {
-                window := buildWindow(req.Session, req.UserMessage)
-                job := classifierqueue.PostClassificationJob{
-                    SessionID: req.SessionID,
-                    Window:    window,
-                    NPCReply:  full,
-                    Persona:   req.Persona,
-                }
-                go e.postQueue.Enqueue(job)	
-				    }
-				    return full, nil
+			// Non-blocking read of worker completion
+			select {
+			case workerErr := <-task.ResultCh:
+				if workerErr != nil {
+					log.Printf("worker reported error after streaming: %v", workerErr)
 				}
+			default:
+				// Worker still running or will finish later — don't block streaming
+			}
 
-        // Remember the first error
-        if firstErr == nil {
-            firstErr = err
-        }
-
-        // 3. NEW FALLBACK LOGIC:
-        if deltaEmitted.Load() {
-				    // Categorize the error:
-				    isRecoverable :=
-				        errors.Is(err, io.EOF) ||
-				        errors.Is(err, io.ErrUnexpectedEOF) ||
-				        strings.Contains(err.Error(), "connection reset") ||
-				        strings.Contains(err.Error(), "broken pipe") ||
-				        strings.Contains(err.Error(), "unexpected EOF")
-				
-				    if isRecoverable {
-				        log.Printf("treating recoverable trailing error as success: %v", err)
-				        return responseBuilder.String(), nil
-				    }
-				
-				    // Non-recoverable: evaluate fallback eligibility
-				    if e.policy.ShouldFallback(err) && i < len(req.Plan.Models)-1 {
-				        log.Printf("partial response but LLM failed; attempting fallback: %v", err)
-
-						    // CLEAR BUILT STATE BEFORE NEXT ATTEMPT
-						    responseBuilder.Reset()
-						    deltaEmitted.Store(false)
-
-				        continue
-				    }
-				
-				    // If fallback not allowed → success anyway
-				    log.Printf("partial response but non-retryable error; returning partial: %v", err)
-				    return responseBuilder.String(), nil
+			if e.postQueue != nil {
+				window := buildWindow(req.Session, req.UserMessage)
+				job := classifierqueue.PostClassificationJob{
+					SessionID: req.SessionID,
+					Window:    window,
+					NPCReply:  full,
+					Persona:   req.Persona,
 				}
+				go e.postQueue.Enqueue(job)
+			}
 
-        if !e.policy.ShouldFallback(err) {
-				    responseBuilder.Reset()
-				    deltaEmitted.Store(false)
-            return "", fmt.Errorf("non-retryable error: %w", err)
-        }
+			req.Session.RecentTurns = append(req.Session.RecentTurns, npc.Turn{
+				Role: "npc",
+				Text: full,
+			})
 
-        if i == len(req.Plan.Models)-1 {
-				    responseBuilder.Reset()
-    				deltaEmitted.Store(false)
-            return "", fmt.Errorf("all models failed, first error: %w", firstErr)
-        }
+			return full, nil
+		}
 
-        log.Printf("Model %s failed (%v), trying fallback to %s",
-            target.Name, err, req.Plan.Models[i+1].Name)
-    }
+		// Remember the first error
+		if firstErr == nil {
+			firstErr = err
+		}
 
-    return responseBuilder.String(), firstErr
+		// 3. NEW FALLBACK LOGIC:
+		if deltaEmitted.Load() {
+			// Categorize the error:
+			isRecoverable :=
+				errors.Is(err, io.EOF) ||
+					errors.Is(err, io.ErrUnexpectedEOF) ||
+					strings.Contains(err.Error(), "connection reset") ||
+					strings.Contains(err.Error(), "broken pipe") ||
+					strings.Contains(err.Error(), "unexpected EOF")
+
+			if isRecoverable {
+				log.Printf("treating recoverable trailing error as success: %v", err)
+				return responseBuilder.String(), nil
+			}
+
+			// Non-recoverable: evaluate fallback eligibility
+			if e.policy.ShouldFallback(err) && i < len(req.Plan.Models)-1 {
+				log.Printf("partial response but LLM failed; attempting fallback: %v", err)
+
+				// CLEAR BUILT STATE BEFORE NEXT ATTEMPT
+				responseBuilder.Reset()
+				deltaEmitted.Store(false)
+
+				continue
+			}
+
+			// If fallback not allowed → success anyway
+			log.Printf("partial response but non-retryable error; returning partial: %v", err)
+			return responseBuilder.String(), nil
+		}
+
+		if !e.policy.ShouldFallback(err) {
+			responseBuilder.Reset()
+			deltaEmitted.Store(false)
+			return "", fmt.Errorf("non-retryable error: %w", err)
+		}
+
+		if i == len(req.Plan.Models)-1 {
+			responseBuilder.Reset()
+			deltaEmitted.Store(false)
+			return "", fmt.Errorf("all models failed, first error: %w", firstErr)
+		}
+
+		log.Printf("Model %s failed (%v), trying fallback to %s",
+			target.Name, err, req.Plan.Models[i+1].Name)
+	}
+
+	return responseBuilder.String(), firstErr
 }
 
 func buildWindow(session *npc.SessionContext, userMessage string) hysteresis.Window3 {
