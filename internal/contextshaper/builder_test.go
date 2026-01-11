@@ -9,12 +9,12 @@ import (
 
 func TestBuildPrompt(t *testing.T) {
 	tests := []struct {
-		name         string
-		persona      string
-		turns        []npc.Turn
-		summary      string
-		userMsg      string
-		wantSections []string
+		name           string
+		persona        string
+		turns          []npc.Turn
+		summary        string
+		userMsg        string
+		wantSections   []string
 		wantNotContain []string
 	}{
 		{
@@ -26,12 +26,12 @@ func TestBuildPrompt(t *testing.T) {
 			wantSections: []string{}, // should be mostly empty
 		},
 		{
-			name:         "only persona",
-			persona:      "You are a tavern keeper",
-			turns:        nil,
-			summary:      "",
-			userMsg:      "",
-			wantSections: []string{"<<SYSTEM>>", "You are a tavern keeper"},
+			name:           "only persona",
+			persona:        "You are a tavern keeper",
+			turns:          nil,
+			summary:        "",
+			userMsg:        "",
+			wantSections:   []string{"<<SYSTEM>>", "You are a tavern keeper"},
 			wantNotContain: []string{"<<SUMMARY>>", "<<RECENT TURNS>>", "<<USER>>"},
 		},
 		{

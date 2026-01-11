@@ -108,7 +108,7 @@ func (s *Shaper) Shape(ctx context.Context, session *npc.SessionContext, persona
 	// CRITICAL: Check for unbounded growth and truncate if needed
 	maxSummaryTokens := s.config.SummaryTargetTokens * 2 // soft limit
 	wasTruncated := false
-	
+
 	if newSummaryTokens > maxSummaryTokens {
 		// Truncate to most recent portion
 		// Simple strategy: keep only the second half of the summary

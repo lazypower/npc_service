@@ -74,7 +74,7 @@ func TestShaper_UnderBudget(t *testing.T) {
 
 func TestShaper_CompactionTriggered(t *testing.T) {
 	cfg := config.ContextConfig{
-		RawTurns:            2, // keep only last 2 turns
+		RawTurns:            2,  // keep only last 2 turns
 		MaxContextTokens:    50, // tight budget to force compaction
 		SummaryTargetTokens: 10,
 	}
@@ -151,7 +151,7 @@ func TestShaper_RawTailPreservation(t *testing.T) {
 	if len(turns) != 3 {
 		t.Fatalf("Expected exactly 3 turns in raw tail, got %d", len(turns))
 	}
-	
+
 	// Check that it's the most recent turns
 	if !strings.Contains(turns[0].Text, "turn 8") {
 		t.Errorf("First turn in raw tail = %q, want 'User turn 8'", turns[0].Text)
@@ -193,11 +193,11 @@ func TestShaper_SummaryTruncation(t *testing.T) {
 	}
 
 	summary1, tokens1 := session.GetSummary()
-	
+
 	// Summary should be truncated if it exceeds 2x target (20 tokens)
 	// Note: Due to stub summarizer, summary will be large, triggering truncation
 	if tokens1 > cfg.SummaryTargetTokens*2 {
-		t.Errorf("Summary tokens = %d, want <= %d (2x target)", 
+		t.Errorf("Summary tokens = %d, want <= %d (2x target)",
 			tokens1, cfg.SummaryTargetTokens*2)
 	}
 
@@ -224,7 +224,7 @@ func TestShaper_ImpossibleFit(t *testing.T) {
 	userMsg := "Tell me everything about your life story in great detail"
 
 	err := shaper.Shape(context.Background(), session, persona, userMsg)
-	
+
 	if !errors.Is(err, ErrContextTooLarge) {
 		t.Errorf("Shape() error = %v, want ErrContextTooLarge", err)
 	}
@@ -333,7 +333,7 @@ func TestShaper_EdgeCase_HugeUserMessage(t *testing.T) {
 	userMsg := strings.Repeat("word ", 50)
 
 	err := shaper.Shape(context.Background(), session, persona, userMsg)
-	
+
 	// Should compact older turns to make room for huge user message
 	// or return ErrContextTooLarge if impossible
 	if err != nil {

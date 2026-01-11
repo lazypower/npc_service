@@ -98,7 +98,7 @@ func TestSimpleTokenizer_SafetyBuffer(t *testing.T) {
 		}
 
 		// Should be exactly 10% buffer (rounded up)
-		expectedMin := (wordCount * 11 + 9) / 10
+		expectedMin := (wordCount*11 + 9) / 10
 		if tokens != expectedMin {
 			t.Errorf("EstimateTokens for %d words = %d, want %d (10%% buffer)",
 				wordCount, tokens, expectedMin)

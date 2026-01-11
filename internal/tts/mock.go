@@ -102,13 +102,13 @@ func (m *MockAdapter) generateWAV(durationMs int) []byte {
 
 	// fmt chunk
 	copy(wav[12:16], "fmt ")
-	binary.LittleEndian.PutUint32(wav[16:20], 16)               // fmt chunk size
-	binary.LittleEndian.PutUint16(wav[20:22], 1)                // PCM format
-	binary.LittleEndian.PutUint16(wav[22:24], 1)                // Mono
-	binary.LittleEndian.PutUint32(wav[24:28], uint32(sampleRate)) // Sample rate
+	binary.LittleEndian.PutUint32(wav[16:20], 16)                   // fmt chunk size
+	binary.LittleEndian.PutUint16(wav[20:22], 1)                    // PCM format
+	binary.LittleEndian.PutUint16(wav[22:24], 1)                    // Mono
+	binary.LittleEndian.PutUint32(wav[24:28], uint32(sampleRate))   // Sample rate
 	binary.LittleEndian.PutUint32(wav[28:32], uint32(sampleRate*2)) // Byte rate
-	binary.LittleEndian.PutUint16(wav[32:34], 2)                // Block align
-	binary.LittleEndian.PutUint16(wav[34:36], 16)               // Bits per sample
+	binary.LittleEndian.PutUint16(wav[32:34], 2)                    // Block align
+	binary.LittleEndian.PutUint16(wav[34:36], 16)                   // Bits per sample
 
 	// data chunk
 	copy(wav[36:40], "data")

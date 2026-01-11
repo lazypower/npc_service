@@ -26,11 +26,11 @@ type SessionContext struct {
 	RecentTurns []Turn // full conversation turns (older ones get compacted into summary)
 
 	// Hybrid context shaping fields (Phase 7)
-	SummaryHistory       string    // compressed synopsis of older compacted turns
-	SummaryTokens        int       // token count of the summary
-	DroppedTurns         int       // how many turns have been compacted into summary
-	LastCompactionTime   time.Time // when the last compaction occurred
-	TotalCompactions     int       // total number of compactions performed
+	SummaryHistory     string    // compressed synopsis of older compacted turns
+	SummaryTokens      int       // token count of the summary
+	DroppedTurns       int       // how many turns have been compacted into summary
+	LastCompactionTime time.Time // when the last compaction occurred
+	TotalCompactions   int       // total number of compactions performed
 }
 
 // AddTurn appends a new turn to the conversation history.

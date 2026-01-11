@@ -334,7 +334,7 @@ func TestWSTTSHandler_EmptyChunksSkipped(t *testing.T) {
 
 	// Should only receive 2 non-empty chunks
 	var chunks [][]byte
-	
+
 	// Set read deadline to avoid hanging
 	conn.SetReadDeadline(time.Now().Add(1 * time.Second))
 

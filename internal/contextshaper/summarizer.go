@@ -37,31 +37,31 @@ func (s *StubSummarizer) SummarizeTurns(ctx context.Context, turns []npc.Turn, t
 
 	// For stub: create a minimal summary
 	// Format: "Compacted N turns: [first turn] ... [last turn]"
-	
+
 	first := turns[0]
 	last := turns[len(turns)-1]
-	
+
 	firstRole := "User"
 	if first.Role == "npc" {
 		firstRole = "NPC"
 	}
-	
+
 	lastRole := "User"
 	if last.Role == "npc" {
 		lastRole = "NPC"
 	}
-	
+
 	// Truncate turn text if too long
 	firstText := first.Text
 	if len(firstText) > 50 {
 		firstText = firstText[:47] + "..."
 	}
-	
+
 	lastText := last.Text
 	if len(lastText) > 50 {
 		lastText = lastText[:47] + "..."
 	}
-	
+
 	summary := fmt.Sprintf("Compacted %d turns: %s: %s ... %s: %s",
 		len(turns), firstRole, firstText, lastRole, lastText)
 

@@ -34,9 +34,9 @@ executor:
   fallback_policy: "selective"  # Options: "selective", "always", "never"
 
 routing:
-  default_model: "qwen2.5:3b"
+  default_model: "llama3:8b"
   models:
-    - id: "qwen2.5:3b"
+    - id: "llama3:8b"
       enabled: true
       endpoint: "http://localhost:11434"
       timeout_ms: 30000

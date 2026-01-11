@@ -19,7 +19,7 @@ import (
 // 	data []byte
 // 	err  error
 // }
-// 
+//
 // func (m *mockTTS) Stream(ctx context.Context, text string, write tts.BinaryWriter) error {
 // 	if m.err != nil {
 // 		return m.err
@@ -384,19 +384,19 @@ func TestHTTPHandler_AudioFileGeneration(t *testing.T) {
 	// Extract filename from URL (commented out until Step 12)
 	// parts := strings.Split(*resp.AudioURL, "/")
 	// filename := parts[len(parts)-1]
-	// 
+	//
 	// // Verify file exists
 	// audioFilePath := filepath.Join(tmpDir, filename)
 	// if _, err := os.Stat(audioFilePath); os.IsNotExist(err) {
 	// 	t.Errorf("Audio file %q does not exist", audioFilePath)
 	// }
-	// 
+	//
 	// // Verify file content
 	// content, err := os.ReadFile(audioFilePath)
 	// if err != nil {
 	// 	t.Fatalf("Failed to read audio file: %v", err)
 	// }
-	// 
+	//
 	// if string(content) != string(audioData) {
 	// 	t.Errorf("Audio file content = %q, want %q", content, audioData)
 	// }

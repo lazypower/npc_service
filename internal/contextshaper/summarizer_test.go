@@ -13,8 +13,8 @@ func TestStubSummarizer_SummarizeTurns(t *testing.T) {
 	ctx := context.Background()
 
 	tests := []struct {
-		name        string
-		turns       []npc.Turn
+		name         string
+		turns        []npc.Turn
 		targetTokens int
 		wantContains []string // strings that should appear in summary
 		wantEmpty    bool
@@ -92,7 +92,7 @@ func TestStubSummarizer_NoRecursion(t *testing.T) {
 
 	// Call summarizer - should complete quickly without recursion
 	summary, err := summarizer.SummarizeTurns(ctx, turns, 100)
-	
+
 	if err != nil {
 		t.Fatalf("SummarizeTurns() error = %v", err)
 	}

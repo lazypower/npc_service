@@ -21,13 +21,13 @@ func TestCalculateBudget(t *testing.T) {
 		wantUser     int
 	}{
 		{
-			name:        "empty inputs",
-			persona:     "",
-			summary:     "",
-			turns:       nil,
-			userMsg:     "",
-			wantPersona: 0,
-			wantSummary: 0,
+			name:         "empty inputs",
+			persona:      "",
+			summary:      "",
+			turns:        nil,
+			userMsg:      "",
+			wantPersona:  0,
+			wantSummary:  0,
 			wantRawTurns: 0,
 			wantUser:     0,
 		},
@@ -47,9 +47,9 @@ func TestCalculateBudget(t *testing.T) {
 				{Role: "npc", Text: "Hi there", Tokens: 3},
 			},
 			userMsg:      "How are you",
-			wantPersona:  5,  // 4 words * 1.1 = 4.4 ~= 5
-			wantRawTurns: 5,  // 2 + 3 from turns
-			wantUser:     4,  // 3 words * 1.1 = 3.3 ~= 4
+			wantPersona:  5, // 4 words * 1.1 = 4.4 ~= 5
+			wantRawTurns: 5, // 2 + 3 from turns
+			wantUser:     4, // 3 words * 1.1 = 3.3 ~= 4
 		},
 		{
 			name:    "all components",

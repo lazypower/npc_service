@@ -76,14 +76,14 @@ func TestContextKeyUniqueness(t *testing.T) {
 
 func TestSessionContext_AddTurn(t *testing.T) {
 	ctx := &SessionContext{NPCID: "test-npc"}
-	
+
 	ctx.AddTurn("user", "Hello", 2)
-	
+
 	turns := ctx.GetTurns()
 	if len(turns) != 1 {
 		t.Fatalf("Expected 1 turn, got %d", len(turns))
 	}
-	
+
 	if turns[0].Role != "user" {
 		t.Errorf("Expected role 'user', got %q", turns[0].Role)
 	}
@@ -147,7 +147,7 @@ func TestSessionContext_NeedsCompaction(t *testing.T) {
 				SummaryHistory: tt.summary,
 				SummaryTokens:  tt.summaryTok,
 			}
-			
+
 			got := ctx.NeedsCompaction(tt.maxTokens)
 			if got != tt.want {
 				t.Errorf("NeedsCompaction() = %v, want %v", got, tt.want)
@@ -201,11 +201,11 @@ func TestSessionContext_GetOlderTurns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			older := ctx.GetOlderTurns(tt.keepN)
-			
+
 			if len(older) != tt.wantCount {
 				t.Errorf("GetOlderTurns(%d) returned %d turns, want %d", tt.keepN, len(older), tt.wantCount)
 			}
-			
+
 			if tt.wantCount > 0 && older[0].Text != tt.wantFirst {
 				t.Errorf("First older turn text = %q, want %q", older[0].Text, tt.wantFirst)
 			}
@@ -260,11 +260,11 @@ func TestSessionContext_GetRawTail(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tail := ctx.GetRawTail(tt.keepN)
-			
+
 			if len(tail) != tt.wantCount {
 				t.Errorf("GetRawTail(%d) returned %d turns, want %d", tt.keepN, len(tail), tt.wantCount)
 			}
-			
+
 			if len(tail) > 0 && tail[len(tail)-1].Text != tt.wantLast {
 				t.Errorf("Last tail turn text = %q, want %q", tail[len(tail)-1].Text, tt.wantLast)
 			}
@@ -320,7 +320,7 @@ func TestSessionContext_UpdateSummary(t *testing.T) {
 
 func TestSessionContext_ConcurrentAccess(t *testing.T) {
 	ctx := &SessionContext{NPCID: "test"}
-	
+
 	var wg sync.WaitGroup
 	iterations := 100
 
@@ -379,10 +379,10 @@ func TestSessionContext_GetTurnsCopy(t *testing.T) {
 
 	// Get a copy
 	turns := ctx.GetTurns()
-	
+
 	// Mutate the copy
 	turns[0].Text = "modified"
-	
+
 	// Verify original is unchanged
 	original := ctx.GetTurns()
 	if original[0].Text != "original" {
