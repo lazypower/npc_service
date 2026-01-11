@@ -16,17 +16,18 @@ import (
 	"npc_service/internal/router"
 )
 
-// Test 1: Streams multiple chunks correctly
+// Test 1: Streams multiple chunks correctly (NDJSON format)
 func TestClient_StreamsMultipleChunks(t *testing.T) {
 	chunks := []string{"Hello", " world", "!"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)
 
+		// Ollama NDJSON format: one JSON object per line, no "data:" prefix
 		for _, chunk := range chunks {
-			fmt.Fprintf(w, "data: {\"response\":\"%s\",\"done\":false}\n", chunk)
+			fmt.Fprintf(w, "{\"model\":\"test-model\",\"response\":\"%s\",\"done\":false}\n", chunk)
 		}
-		fmt.Fprint(w, "data: {\"done\":true}\n")
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"done\":true}\n")
 	}))
 	defer server.Close()
 
@@ -62,17 +63,18 @@ func TestClient_StreamsMultipleChunks(t *testing.T) {
 	}
 }
 
-// Test 2: Handles large single SSE lines (>64KB)
-func TestClient_HandlesLargeSSELines(t *testing.T) {
+// Test 2: Handles large NDJSON lines (>64KB)
+func TestClient_HandlesLargeNDJSONLines(t *testing.T) {
 	// Generate a chunk larger than bufio.Scanner's default limit (64KB)
 	largeChunk := strings.Repeat("A", 100*1024) // 100KB
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)
 
-		fmt.Fprintf(w, "data: {\"response\":\"%s\",\"done\":false}\n", largeChunk)
-		fmt.Fprint(w, "data: {\"done\":true}\n")
+		// Ollama NDJSON format
+		fmt.Fprintf(w, "{\"model\":\"test-model\",\"response\":\"%s\",\"done\":false}\n", largeChunk)
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"done\":true}\n")
 	}))
 	defer server.Close()
 
@@ -102,8 +104,8 @@ func TestClient_HandlesLargeSSELines(t *testing.T) {
 	}
 }
 
-// Test 3: Handles malformed data gracefully
-func TestClient_HandlesMalformedSSE(t *testing.T) {
+// Test 3: Handles malformed NDJSON gracefully
+func TestClient_HandlesMalformedNDJSON(t *testing.T) {
 	tests := []struct {
 		name        string
 		response    string
@@ -111,34 +113,39 @@ func TestClient_HandlesMalformedSSE(t *testing.T) {
 		errorType   error
 	}{
 		{
-			name:        "invalid JSON with data prefix",
-			response:    "data: {invalid json}\n",
-			expectError: true,
-			errorType:   ErrServer,
-		},
-		{
-			name:        "invalid JSON without data prefix",
+			name:        "invalid JSON",
 			response:    "{invalid json}\n",
 			expectError: true,
 			errorType:   ErrServer,
 		},
 		{
 			name:        "incomplete JSON",
-			response:    "data: {\"response\":\"test\"\n",
+			response:    "{\"response\":\"test\"\n",
 			expectError: true,
 			errorType:   ErrServer,
 		},
 		{
 			name:        "valid NDJSON (Ollama format)",
-			response:    "{\"response\":\"OK\",\"done\":false}\n{\"response\":\"!\",\"done\":true}\n",
+			response:    "{\"model\":\"test\",\"response\":\"OK\",\"done\":false}\n{\"model\":\"test\",\"response\":\"!\",\"done\":true}\n",
 			expectError: false,
+		},
+		{
+			name:        "empty lines ignored",
+			response:    "{\"model\":\"test\",\"response\":\"OK\",\"done\":false}\n\n{\"model\":\"test\",\"done\":true}\n",
+			expectError: false,
+		},
+		{
+			name:        "stream without done=true",
+			response:    "{\"model\":\"test\",\"response\":\"incomplete\",\"done\":false}\n",
+			expectError: true,
+			errorType:   ErrServer,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Content-Type", "application/x-ndjson")
 				w.WriteHeader(http.StatusOK)
 				fmt.Fprint(w, tt.response)
 			}))
@@ -159,7 +166,7 @@ func TestClient_HandlesMalformedSSE(t *testing.T) {
 				if err == nil {
 					t.Fatal("Expected error for malformed data, got nil")
 				}
-				if !errors.Is(err, tt.errorType) {
+				if tt.errorType != nil && !errors.Is(err, tt.errorType) {
 					t.Errorf("Expected %v, got %v", tt.errorType, err)
 				}
 			} else {
@@ -253,11 +260,11 @@ func TestClient_ReturnsNetworkError(t *testing.T) {
 // Test 7: Detects model timeout (child context)
 func TestClient_DetectsModelTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)
 
 		// Emit one chunk, then stall (never send "done":true)
-		fmt.Fprint(w, "data: {\"response\":\"Hello\",\"done\":false}\n")
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"response\":\"Hello\",\"done\":false}\n")
 		w.(http.Flusher).Flush()
 
 		// Sleep forever to trigger timeout
@@ -288,7 +295,7 @@ func TestClient_DetectsModelTimeout(t *testing.T) {
 // Test 8: Distinguishes parent cancellation
 func TestClient_DistinguishesParentCancellation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)
 
 		// Stall to allow cancellation
@@ -332,13 +339,13 @@ func TestClient_DistinguishesParentCancellation(t *testing.T) {
 // Test 9: Aborts on callback error
 func TestClient_AbortsOnCallbackError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.WriteHeader(http.StatusOK)
 
-		fmt.Fprint(w, "data: {\"response\":\"chunk1\",\"done\":false}\n")
-		fmt.Fprint(w, "data: {\"response\":\"chunk2\",\"done\":false}\n")
-		fmt.Fprint(w, "data: {\"response\":\"chunk3\",\"done\":false}\n")
-		fmt.Fprint(w, "data: {\"done\":true}\n")
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"response\":\"chunk1\",\"done\":false}\n")
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"response\":\"chunk2\",\"done\":false}\n")
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"response\":\"chunk3\",\"done\":false}\n")
+		fmt.Fprint(w, "{\"model\":\"test-model\",\"done\":true}\n")
 	}))
 	defer server.Close()
 

@@ -2,72 +2,82 @@ package ollama
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 )
 
-// SSE response format from Ollama /api/generate endpoint.
-type sseChunk struct {
+// OllamaChunk represents a single NDJSON line from Ollama's streaming response.
+// Ollama streams output as newline-delimited JSON (NDJSON), NOT Server-Sent Events.
+// Each line is a complete JSON object with model, response text, and done flag.
+type OllamaChunk struct {
+	Model    string `json:"model"`
 	Response string `json:"response"`
 	Done     bool   `json:"done"`
 }
 
-// parseSSEStream reads streaming JSON responses from the response body.
-// Supports both SSE format (lines starting with "data: ") and NDJSON format (raw JSON per line).
-// Ollama uses NDJSON format, not SSE, so we accept both for compatibility.
-// Uses bufio.Reader instead of Scanner to handle lines >64KB.
-// Calls the callback for each "response" field until "done":true is received.
+// parseSSEStream reads NDJSON streaming responses from Ollama.
+// Despite the name (kept for backward compatibility), this parses NDJSON, not SSE.
+// Ollama sends one JSON object per line, terminated with a chunk where done=true.
+//
+// The function:
+// - Uses bufio.Scanner to read line-by-line
+// - Skips empty lines (keepalive or trailing whitespace)
+// - Unmarshals each line into OllamaChunk
+// - Calls the callback with each response text fragment
+// - Stops when done=true is received
+// - Returns nil on successful completion, error otherwise
 func parseSSEStream(body io.Reader, callback func(string) error) error {
-	reader := bufio.NewReader(body)
+	scanner := bufio.NewScanner(body)
 
-	for {
-		// Read until newline (handles arbitrarily long lines)
-		line, err := reader.ReadBytes('\n')
-		if err != nil {
-			// Return error as-is - let caller classify it
-			// (Could be EOF, network error, context timeout, etc.)
-			return err
-		}
+	// Set a large max token size to handle long responses (default is 64KB)
+	// Ollama can send large chunks, especially for code or verbose responses
+	const maxTokenSize = 1024 * 1024 // 1MB
+	buf := make([]byte, maxTokenSize)
+	scanner.Buffer(buf, maxTokenSize)
 
-		// Trim whitespace
-		line = bytes.TrimSpace(line)
+	for scanner.Scan() {
+		line := scanner.Text()
 
-		// Skip empty lines (SSE spec allows blank lines as keepalives)
-		if len(line) == 0 {
+		// Skip empty lines - Ollama sometimes sends these as keepalives
+		// or there may be trailing whitespace
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 
-		// Ollama returns NDJSON (newline-delimited JSON), not SSE format
-		// SSE lines start with "data: ", but Ollama just returns raw JSON
-		var jsonData []byte
-		if bytes.HasPrefix(line, []byte("data: ")) {
-			// SSE format (for compatibility with other endpoints)
-			jsonData = line[6:]
-		} else {
-			// NDJSON format (Ollama's actual format)
-			jsonData = line
+		// Parse the NDJSON line into OllamaChunk
+		var chunk OllamaChunk
+		if err := json.Unmarshal([]byte(line), &chunk); err != nil {
+			// Invalid JSON - this is a server error, possibly corrupted stream
+			return fmt.Errorf("%w: invalid JSON in NDJSON stream (line: %q): %v", ErrServer, line, err)
 		}
 
-		// Parse JSON chunk
-		var chunk sseChunk
-		if err := json.Unmarshal(jsonData, &chunk); err != nil {
-			// Invalid JSON - treat as server error
-			return fmt.Errorf("%w: invalid JSON in SSE stream: %v", ErrServer, err)
-		}
-
-		// If done, stop streaming
+		// If this is the final chunk (done=true), stop streaming
+		// Ollama sends a final chunk with done=true and empty response
 		if chunk.Done {
 			return nil
 		}
 
-		// Emit response chunk via callback
+		// Emit the response text fragment via callback
+		// Some chunks may have empty response text (e.g., metadata chunks)
 		if chunk.Response != "" {
 			if err := callback(chunk.Response); err != nil {
-				// Callback requested abort
+				// Callback requested abort (e.g., client disconnect, context cancel)
 				return err
 			}
 		}
 	}
+
+	// Check for scanner errors (e.g., token too large, I/O errors)
+	if err := scanner.Err(); err != nil {
+		// Scanner error - could be network issue, context timeout, or malformed input
+		// Let the caller classify the error type (network vs timeout vs other)
+		return fmt.Errorf("NDJSON scanner error: %w", err)
+	}
+
+	// If we reach here without seeing done=true, the stream was incomplete
+	// This could happen if Ollama crashes or the connection drops
+	return fmt.Errorf("%w: NDJSON stream ended without done=true", ErrServer)
 }
