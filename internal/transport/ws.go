@@ -73,7 +73,8 @@ func ValidateInteractRequest(req *interactRequest) error {
 }
 
 // ServeHTTP handles WebSocket upgrade and message processing.
-// Responsibilities: decode → validate → orchestrate → stream
+// Maintains a persistent connection for multiple request/response cycles.
+// Only exits when the client disconnects or the connection is broken.
 func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 1. DECODE: Upgrade to WebSocket
 	conn, err := upgrader.Upgrade(w, r, nil)
@@ -85,45 +86,66 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// TODO: Add connection lifecycle management (ping/pong, read deadline, graceful shutdown)
 
-	// 2. DECODE: Read and unmarshal request
-	req, err := h.decodeRequest(conn)
-	if err != nil {
-		h.sendError(conn, "BAD_REQUEST", "invalid interact.request")
-		return
-	}
-
-	// 3. VALIDATE: Check request fields and NPC existence
-	if err := ValidateInteractRequest(&req); err != nil {
-		h.sendError(conn, "BAD_REQUEST", err.Error())
-		return
-	}
-
-	persona, ok := h.Reg.Get(req.NPC)
-	if !ok {
-		h.sendError(conn, "NPC_NOT_FOUND", "Unknown entity in this realm.")
-		return
-	}
-
-	// 4. ORCHESTRATE: Prepare session context
-	ctxObj := h.prepareSessionContext(req.SessionID, req.NPC, req.Message)
-
-	// 5. STREAM: Generate and stream response
 	ctx := r.Context()
-	fullResponse, generationErr := h.streamResponse(ctx, conn, req, persona, ctxObj)
 
-	// 6. ORCHESTRATE: Save successful responses to context
-	if generationErr == nil && fullResponse != "" {
-		ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-			Role: "npc",
-			Text: fullResponse,
-		})
-		h.Store.Put(req.SessionID, req.NPC, ctxObj)
-	} else if generationErr != nil {
-		log.Printf("LLM generation error: %v", generationErr)
+	// 2. PERSISTENT LOOP: Handle multiple sequential interact.request messages
+	// The WebSocket stays alive until the client disconnects or an error occurs
+	for {
+		// 3. DECODE: Read and unmarshal request
+		req, err := h.decodeRequest(conn)
+		if err != nil {
+			// Check if it's a WebSocket close or network error vs JSON decode error
+			if websocket.IsCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure, websocket.CloseAbnormalClosure) {
+				log.Printf("WebSocket closed: %v", err)
+				return
+			}
+
+			// JSON decode error - send error frame and keep connection alive
+			h.sendError(conn, "BAD_REQUEST", "invalid interact.request")
+			continue
+		}
+
+		// 4. VALIDATE: Check request fields and NPC existence
+		if err := ValidateInteractRequest(&req); err != nil {
+			h.sendError(conn, "BAD_REQUEST", err.Error())
+			// Don't close connection - let client retry with valid request
+			continue
+		}
+
+		persona, ok := h.Reg.Get(req.NPC)
+		if !ok {
+			h.sendError(conn, "NPC_NOT_FOUND", "Unknown entity in this realm.")
+			// Don't close connection - let client retry with different NPC
+			continue
+		}
+
+		// 5. ORCHESTRATE: Prepare session context
+		ctxObj := h.prepareSessionContext(req.SessionID, req.NPC, req.Message)
+
+		// 6. STREAM: Generate and stream response
+		fullResponse, generationErr := h.streamResponse(ctx, conn, req, persona, ctxObj)
+
+		// 7. ORCHESTRATE: Save successful responses to context
+		if generationErr == nil && fullResponse != "" {
+			ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
+				Role: "npc",
+				Text: fullResponse,
+			})
+			h.Store.Put(req.SessionID, req.NPC, ctxObj)
+		} else if generationErr != nil {
+			log.Printf("LLM generation error: %v", generationErr)
+			// Don't close connection - error might be recoverable
+		}
+
+		// 8. STREAM: Send completion frame for this turn
+		if err := conn.WriteJSON(textFrame{Type: "interact.done"}); err != nil {
+			// Write error - connection is broken, exit
+			log.Printf("Failed to send interact.done: %v", err)
+			return
+		}
+
+		// Loop continues - ready for next interact.request from client
 	}
-
-	// 7. STREAM: Send completion frame
-	_ = conn.WriteJSON(textFrame{Type: "interact.done"})
 }
 
 // decodeRequest reads and unmarshals the interact.request from the WebSocket.
