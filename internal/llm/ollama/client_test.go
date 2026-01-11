@@ -102,15 +102,37 @@ func TestClient_HandlesLargeSSELines(t *testing.T) {
 	}
 }
 
-// Test 3: Handles malformed SSE data gracefully
+// Test 3: Handles malformed data gracefully
 func TestClient_HandlesMalformedSSE(t *testing.T) {
 	tests := []struct {
-		name     string
-		response string
+		name        string
+		response    string
+		expectError bool
+		errorType   error
 	}{
-		{"invalid JSON", "data: {invalid json}\n"},
-		{"missing data prefix", "{\"response\":\"test\",\"done\":false}\n"},
-		{"incomplete JSON", "data: {\"response\":\"test\"\n"},
+		{
+			name:        "invalid JSON with data prefix",
+			response:    "data: {invalid json}\n",
+			expectError: true,
+			errorType:   ErrServer,
+		},
+		{
+			name:        "invalid JSON without data prefix",
+			response:    "{invalid json}\n",
+			expectError: true,
+			errorType:   ErrServer,
+		},
+		{
+			name:        "incomplete JSON",
+			response:    "data: {\"response\":\"test\"\n",
+			expectError: true,
+			errorType:   ErrServer,
+		},
+		{
+			name:        "valid NDJSON (Ollama format)",
+			response:    "{\"response\":\"OK\",\"done\":false}\n{\"response\":\"!\",\"done\":true}\n",
+			expectError: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -133,12 +155,17 @@ func TestClient_HandlesMalformedSSE(t *testing.T) {
 			}
 
 			err := client.Generate(req, func(string) error { return nil })
-			if err == nil {
-				t.Fatal("Expected error for malformed SSE, got nil")
-			}
-
-			if !errors.Is(err, ErrServer) {
-				t.Errorf("Expected ErrServer, got %v", err)
+			if tt.expectError {
+				if err == nil {
+					t.Fatal("Expected error for malformed data, got nil")
+				}
+				if !errors.Is(err, tt.errorType) {
+					t.Errorf("Expected %v, got %v", tt.errorType, err)
+				}
+			} else {
+				if err != nil {
+					t.Errorf("Expected no error, got %v", err)
+				}
 			}
 		})
 	}

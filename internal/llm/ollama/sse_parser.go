@@ -14,7 +14,9 @@ type sseChunk struct {
 	Done     bool   `json:"done"`
 }
 
-// parseSSEStream reads Server-Sent Events from the response body.
+// parseSSEStream reads streaming JSON responses from the response body.
+// Supports both SSE format (lines starting with "data: ") and NDJSON format (raw JSON per line).
+// Ollama uses NDJSON format, not SSE, so we accept both for compatibility.
 // Uses bufio.Reader instead of Scanner to handle lines >64KB.
 // Calls the callback for each "response" field until "done":true is received.
 func parseSSEStream(body io.Reader, callback func(string) error) error {
@@ -37,14 +39,16 @@ func parseSSEStream(body io.Reader, callback func(string) error) error {
 			continue
 		}
 
-		// SSE lines should start with "data: "
-		if !bytes.HasPrefix(line, []byte("data: ")) {
-			// Malformed SSE - treat as server error
-			return fmt.Errorf("%w: malformed SSE line", ErrServer)
+		// Ollama returns NDJSON (newline-delimited JSON), not SSE format
+		// SSE lines start with "data: ", but Ollama just returns raw JSON
+		var jsonData []byte
+		if bytes.HasPrefix(line, []byte("data: ")) {
+			// SSE format (for compatibility with other endpoints)
+			jsonData = line[6:]
+		} else {
+			// NDJSON format (Ollama's actual format)
+			jsonData = line
 		}
-
-		// Extract JSON payload (after "data: ")
-		jsonData := line[6:]
 
 		// Parse JSON chunk
 		var chunk sseChunk

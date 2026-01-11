@@ -79,14 +79,14 @@ func main() {
 		Ctx:     testCtx,
 		Persona: registry.Persona{ID: "_health_check_", Body: "test"},
 		Session: &npc.SessionContext{NPCID: "_health"},
-		Target:  router.ModelTarget{Name: "test", Endpoint: cfg.LLM.OllamaEndpoint},
-		Prompt:  "test",
+		Target:  router.ModelTarget{Name: routerCfg.DefaultModel, Endpoint: cfg.LLM.OllamaEndpoint},
+		Prompt:  "Say OK",
 	}
 	testErr := ollamaClient.Generate(testReq, func(string) error { return nil })
 	if testErr != nil {
 		log.Printf("WARNING: Ollama health check failed: %v (service will start anyway)", testErr)
 	} else {
-		log.Printf("Ollama client initialized (endpoint: %s)", cfg.LLM.OllamaEndpoint)
+		log.Printf("Ollama client initialized (endpoint: %s, model: %s)", cfg.LLM.OllamaEndpoint, routerCfg.DefaultModel)
 	}
 
 	// Initialize LLM queue
