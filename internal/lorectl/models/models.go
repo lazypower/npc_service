@@ -109,6 +109,15 @@ type RelationManifestEntry struct {
 	ClaimID    string `json:"claim_id"`
 }
 
+// WorkspaceMetadata represents workspace.metadata.json
+// Stores configuration hash and other workspace-level metadata
+type WorkspaceMetadata struct {
+	SchemaVersion string `json:"schema_version"` // MUST be "0.3"
+	ConfigHash    string `json:"config_hash"`    // SHA256 hash of effective configuration
+	CreatedAt     string `json:"created_at"`     // ISO 8601 timestamp
+	UpdatedAt     string `json:"updated_at"`     // ISO 8601 timestamp
+}
+
 // Constants
 const (
 	SchemaVersion    = "0.3"

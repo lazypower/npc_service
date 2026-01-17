@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"npc_service/internal/lorectl/models"
 )
 
-const (
+var (
 	WorkspaceDir = "workspace"
 	ChunksDir    = "workspace/chunks"
 )
@@ -163,6 +164,67 @@ func RelationsExist(chunkID string) bool {
 	path := filepath.Join(ChunksDir, chunkID+"_relations.json")
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// WriteWorkspaceMetadata writes workspace metadata (workspace.metadata.json)
+func WriteWorkspaceMetadata(configHash string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	
+	// Check if metadata already exists to preserve created_at
+	existing, err := ReadWorkspaceMetadata()
+	createdAt := now
+	if err == nil && existing.CreatedAt != "" {
+		createdAt = existing.CreatedAt
+	}
+
+	metadata := &models.WorkspaceMetadata{
+		SchemaVersion: models.SchemaVersion,
+		ConfigHash:    configHash,
+		CreatedAt:     createdAt,
+		UpdatedAt:     now,
+	}
+
+	path := filepath.Join(WorkspaceDir, "workspace.metadata.json")
+	return writeJSON(path, metadata)
+}
+
+// ReadWorkspaceMetadata reads workspace metadata
+func ReadWorkspaceMetadata() (*models.WorkspaceMetadata, error) {
+	path := filepath.Join(WorkspaceDir, "workspace.metadata.json")
+	var metadata models.WorkspaceMetadata
+	if err := readJSON(path, &metadata); err != nil {
+		return nil, err
+	}
+
+	// Validate schema version
+	if metadata.SchemaVersion != models.SchemaVersion {
+		return nil, fmt.Errorf("invalid schema version: %s (expected %s)", metadata.SchemaVersion, models.SchemaVersion)
+	}
+
+	return &metadata, nil
+}
+
+// WorkspaceMetadataExists checks if workspace metadata exists
+func WorkspaceMetadataExists() bool {
+	path := filepath.Join(WorkspaceDir, "workspace.metadata.json")
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// CheckConfigChange checks if the configuration has changed since last run
+func CheckConfigChange(currentConfigHash string) (bool, error) {
+	if !WorkspaceMetadataExists() {
+		// No metadata exists, this is a new workspace
+		return false, nil
+	}
+
+	metadata, err := ReadWorkspaceMetadata()
+	if err != nil {
+		return false, fmt.Errorf("read workspace metadata: %w", err)
+	}
+
+	// Compare hashes
+	return metadata.ConfigHash != currentConfigHash, nil
 }
 
 // writeJSON atomically writes JSON to file

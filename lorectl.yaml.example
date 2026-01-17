@@ -1,0 +1,26 @@
+# Example lorectl configuration file
+# Copy to lorectl.yaml or ~/.config/lorectl/config.yaml
+
+llm:
+  base_url: "http://localhost:11434"
+  api_key: ""
+  model: "llama3"
+  timeout: "60s"
+
+phases:
+  # Optional per-phase overrides
+  phase0:
+    model: "phi3-medium"
+    timeout: "45s"
+  phase1:
+    model: "mistral-small"
+  phase2:
+    model: "qwen2.5-7b-instruct"
+    timeout: "90s"
+
+chunking:
+  max_tokens: 3500
+
+workspace:
+  path: "./workspace"
+  force: false

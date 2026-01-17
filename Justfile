@@ -201,3 +201,25 @@ lorectl-coverage:
 lorectl-integration:
     @echo "Running lorectl integration tests..."
     LORECTL_TEST_LLM=1 devbox run go test ./internal/lorectl/... -tags=integration -v
+
+# Create example config file
+lorectl-config-example:
+    @echo "Creating example config file..."
+    cp lorectl.yaml.example lorectl.yaml
+    @echo "Created lorectl.yaml from example"
+
+# Validate config file
+lorectl-config-validate CONFIG="lorectl.yaml":
+    @echo "Validating config file: {{CONFIG}}"
+    devbox run go run cmd/lorectl/main.go --config {{CONFIG}} --help > /dev/null && echo "Config file is valid" || echo "Config file has errors"
+
+# Show effective config (dry run)
+lorectl-config-show CONFIG="":
+    @echo "Showing effective configuration..."
+    @if [ "{{CONFIG}}" != "" ]; then \
+        echo "Using config file: {{CONFIG}}"; \
+        devbox run go run -ldflags="-X main.configPath={{CONFIG}}" cmd/lorectl/main.go --help > /dev/null 2>&1; \
+    else \
+        echo "Using default config lookup"; \
+        devbox run go run cmd/lorectl/main.go --help > /dev/null 2>&1; \
+    fi

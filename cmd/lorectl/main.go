@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"time"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
 	"npc_service/internal/lorectl/chunk"
+	"npc_service/internal/lorectl/config"
 	"npc_service/internal/lorectl/exitcodes"
 	"npc_service/internal/lorectl/llm"
 	"npc_service/internal/lorectl/models"
@@ -22,11 +23,13 @@ import (
 )
 
 var (
-	llmBaseURL string
-	llmModel   string
-	llmAPIKey  string
-	forceFlag  bool
-	exitFunc   = os.Exit
+	llmBaseURL    string
+	llmModel      string
+	llmAPIKey     string
+	forceFlag     bool
+	configPath    string
+	workspacePath string
+	exitFunc      = os.Exit
 )
 
 func main() {
@@ -111,12 +114,73 @@ func handlePhase2Error(err error) {
 	exitFunc(exitcodes.ExitPhase2Failure)
 }
 
+// loadEffectiveConfig loads configuration with CLI flag precedence
+func loadEffectiveConfig() (*config.Config, error) {
+	cfg, err := config.LoadConfig(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+
+	// Merge CLI flags (highest precedence)
+	cfg.MergeWithCLI(llmBaseURL, llmModel, llmAPIKey, forceFlag, workspacePath)
+
+	return cfg, nil
+}
+
+// initWorkspaceWithConfig initializes workspace and handles config change detection
+func initWorkspaceWithConfig(cfg *config.Config) error {
+	// Set workspace path from config
+	if cfg.Workspace.Path != "" {
+		workspace.WorkspaceDir = cfg.Workspace.Path
+		workspace.ChunksDir = filepath.Join(cfg.Workspace.Path, "chunks")
+	}
+
+	// Initialize workspace
+	if err := workspace.InitWorkspace(); err != nil {
+		return fmt.Errorf("init workspace: %w", err)
+	}
+
+	// Check for config changes
+	currentHash := cfg.ComputeHash()
+	configChanged, err := workspace.CheckConfigChange(currentHash)
+	if err != nil {
+		return fmt.Errorf("check config change: %w", err)
+	}
+
+	if configChanged {
+		log.Printf("Configuration changed - downstream phases may need reprocessing")
+		if !cfg.Workspace.Force {
+			log.Printf("Use --force to reprocess existing outputs with new configuration")
+		}
+	}
+
+	// Write updated metadata
+	if err := workspace.WriteWorkspaceMetadata(currentHash); err != nil {
+		return fmt.Errorf("write workspace metadata: %w", err)
+	}
+
+	return nil
+}
+
+// createLLMClient creates an LLM client for the specified phase
+func createLLMClient(cfg *config.Config, phase string) *llm.Client {
+	llmCfg := cfg.GetEffectiveLLMConfig(phase)
+	return llm.NewClient(llm.Config{
+		BaseURL: llmCfg.BaseURL,
+		Model:   llmCfg.Model,
+		APIKey:  llmCfg.APIKey,
+		Timeout: llmCfg.Timeout,
+	})
+}
+
 func init() {
 	// Global flags
-	rootCmd.PersistentFlags().StringVar(&llmBaseURL, "llm-url", "http://localhost:11434", "LLM API base URL")
-	rootCmd.PersistentFlags().StringVar(&llmModel, "llm-model", "llama3", "LLM model name")
-	rootCmd.PersistentFlags().StringVar(&llmAPIKey, "llm-api-key", "", "LLM API key (optional)")
-	rootCmd.PersistentFlags().BoolVar(&forceFlag, "force", false, "Force reprocessing of existing outputs")
+	rootCmd.PersistentFlags().StringVar(&configPath, "config", "", "Configuration file path (default: ./lorectl.yaml or $HOME/.config/lorectl/config.yaml)")
+	rootCmd.PersistentFlags().StringVar(&llmBaseURL, "llm-url", "", "LLM API base URL (overrides config)")
+	rootCmd.PersistentFlags().StringVar(&llmModel, "llm-model", "", "LLM model name (overrides config)")
+	rootCmd.PersistentFlags().StringVar(&llmAPIKey, "llm-api-key", "", "LLM API key (overrides config)")
+	rootCmd.PersistentFlags().BoolVar(&forceFlag, "force", false, "Force reprocessing of existing outputs (overrides config)")
+	rootCmd.PersistentFlags().StringVar(&workspacePath, "workspace", "", "Workspace directory path (overrides config)")
 
 	// Add subcommands
 	rootCmd.AddCommand(chunkCmd)
@@ -131,14 +195,21 @@ func init() {
 func runChunk(cmd *cobra.Command, args []string) error {
 	path := args[0]
 
-	// Initialize workspace
-	if err := workspace.InitWorkspace(); err != nil {
+	// Load configuration
+	cfg, err := loadEffectiveConfig()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceWithConfig(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
 	}
 
-	// Chunk document
-	chunks, err := chunk.ChunkDocument(path, models.DefaultChunkSize)
+	// Chunk document using config max_tokens
+	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
@@ -175,28 +246,30 @@ func runChunk(cmd *cobra.Command, args []string) error {
 func runExtraction(cmd *cobra.Command, args []string) error {
 	path := args[0]
 
-	// Initialize workspace
-	if err := workspace.InitWorkspace(); err != nil {
+	// Load configuration
+	cfg, err := loadEffectiveConfig()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceWithConfig(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
 	}
 
-	// Chunk document
-	chunks, err := chunk.ChunkDocument(path, models.DefaultChunkSize)
+	// Chunk document using config max_tokens
+	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
 	}
 
-	// Create LLM client
-	client := llm.NewClient(llm.Config{
-		BaseURL: llmBaseURL,
-		Model:   llmModel,
-		APIKey:  llmAPIKey,
-		Timeout: 60 * time.Second,
-	})
-
 	ctx := context.Background()
+
+	// Use force flag from config (may be overridden by CLI)
+	forceReprocess := cfg.Workspace.Force
 
 	// Process each chunk
 	for i, chk := range chunks {
@@ -208,7 +281,9 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			exitFunc(exitcodes.ExitFilesystemError)
 		}
 
-		if forceFlag || status.ShouldRunPhase0() {
+		if forceReprocess || status.ShouldRunPhase0() {
+			// Create LLM client for Phase 0
+			client := createLLMClient(cfg, "phase0")
 			meta, err := phase0.RunPhase0(ctx, client, chk)
 			if err != nil {
 				handlePhase0Error(err)
@@ -231,7 +306,9 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			fmt.Printf("  Phase 0: skipped (exists)\n")
 		}
 
-		if forceFlag || status.ShouldRunPhase1() {
+		if forceReprocess || status.ShouldRunPhase1() {
+			// Create LLM client for Phase 1
+			client := createLLMClient(cfg, "phase1")
 			claims, err := phase1.RunPhase1(ctx, client, chk)
 			if err != nil {
 				handlePhase1Error(err)
@@ -254,13 +331,15 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		if forceFlag || status.ShouldRunPhase2() {
+		if forceReprocess || status.ShouldRunPhase2() {
 			claims, err := workspace.ReadClaims(chk.ChunkID)
 			if err != nil {
 				log.Printf("Error reading claims: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
 			}
 
+			// Create LLM client for Phase 2
+			client := createLLMClient(cfg, "phase2")
 			relations, err := phase2.RunPhase2(ctx, client, chk, claims)
 			if err != nil {
 				handlePhase2Error(err)
@@ -302,35 +381,39 @@ func runPhase(cmd *cobra.Command, args []string) error {
 
 // runPhase0 runs only Phase 0 on a document
 func runPhase0(path string) error {
-	// Initialize workspace
-	if err := workspace.InitWorkspace(); err != nil {
+	// Load configuration
+	cfg, err := loadEffectiveConfig()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceWithConfig(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
 	}
 
-	// Chunk document
-	chunks, err := chunk.ChunkDocument(path, models.DefaultChunkSize)
+	// Chunk document using config max_tokens
+	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
 	}
 
-	// Create LLM client
-	client := llm.NewClient(llm.Config{
-		BaseURL: llmBaseURL,
-		Model:   llmModel,
-		APIKey:  llmAPIKey,
-		Timeout: 60 * time.Second,
-	})
-
+	// Create LLM client for Phase 0
+	client := createLLMClient(cfg, "phase0")
 	ctx := context.Background()
+
+	// Use force flag from config
+	forceReprocess := cfg.Workspace.Force
 
 	// Process each chunk with Phase 0 only
 	for i, chk := range chunks {
 		fmt.Printf("Processing chunk %d/%d (%s)...\n", i+1, len(chunks), chk.ChunkID)
 
 		// Check if Phase 0 already exists
-		if !forceFlag && workspace.ChunkExists(chk.ChunkID) {
+		if !forceReprocess && workspace.ChunkExists(chk.ChunkID) {
 			fmt.Printf("  Phase 0: skipped (exists)\n")
 			continue
 		}
@@ -356,30 +439,37 @@ func runPhase0(path string) error {
 
 // runPhase1 runs only Phase 1 on a document
 func runPhase1(path string) error {
-	if err := workspace.InitWorkspace(); err != nil {
+	// Load configuration
+	cfg, err := loadEffectiveConfig()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceWithConfig(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
 	}
 
-	chunks, err := chunk.ChunkDocument(path, models.DefaultChunkSize)
+	// Chunk document using config max_tokens
+	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
 	}
 
-	client := llm.NewClient(llm.Config{
-		BaseURL: llmBaseURL,
-		Model:   llmModel,
-		APIKey:  llmAPIKey,
-		Timeout: 60 * time.Second,
-	})
-
+	// Create LLM client for Phase 1
+	client := createLLMClient(cfg, "phase1")
 	ctx := context.Background()
+
+	// Use force flag from config
+	forceReprocess := cfg.Workspace.Force
 
 	for i, chk := range chunks {
 		fmt.Printf("Processing chunk %d/%d (%s)...\n", i+1, len(chunks), chk.ChunkID)
 
-		if !forceFlag && workspace.ClaimsExist(chk.ChunkID) {
+		if !forceReprocess && workspace.ClaimsExist(chk.ChunkID) {
 			fmt.Printf("  Phase 1: skipped (exists)\n")
 			continue
 		}
@@ -402,30 +492,37 @@ func runPhase1(path string) error {
 }
 
 func runPhase2(path string) error {
-	if err := workspace.InitWorkspace(); err != nil {
+	// Load configuration
+	cfg, err := loadEffectiveConfig()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceWithConfig(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
 	}
 
-	chunks, err := chunk.ChunkDocument(path, models.DefaultChunkSize)
+	// Chunk document using config max_tokens
+	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
 	}
 
-	client := llm.NewClient(llm.Config{
-		BaseURL: llmBaseURL,
-		Model:   llmModel,
-		APIKey:  llmAPIKey,
-		Timeout: 60 * time.Second,
-	})
-
+	// Create LLM client for Phase 2
+	client := createLLMClient(cfg, "phase2")
 	ctx := context.Background()
+
+	// Use force flag from config
+	forceReprocess := cfg.Workspace.Force
 
 	for i, chk := range chunks {
 		fmt.Printf("Processing chunk %d/%d (%s)...\n", i+1, len(chunks), chk.ChunkID)
 
-		if !forceFlag && workspace.RelationsExist(chk.ChunkID) {
+		if !forceReprocess && workspace.RelationsExist(chk.ChunkID) {
 			fmt.Printf("  Phase 2: skipped (exists)\n")
 			continue
 		}
@@ -440,7 +537,7 @@ func runPhase2(path string) error {
 			continue
 		}
 
-		if !forceFlag && workspace.RelationsExist(chk.ChunkID) {
+		if !forceReprocess && workspace.RelationsExist(chk.ChunkID) {
 			fmt.Printf("  Phase 2: skipped (exists)\n")
 			continue
 		}
