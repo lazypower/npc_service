@@ -1,0 +1,170 @@
+package phase2
+
+import (
+	"bytes"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"npc_service/internal/lorectl/models"
+)
+
+func TestParseRelationsOutputValid(t *testing.T) {
+	chunk := models.Chunk{
+		ChunkID: "abcdef0123456789",
+		Content: "The sky is blue. Ornata stands tall.",
+	}
+	raw := strings.Join([]string{
+		"RELATIONS:",
+		"sky | is | blue || \"sky is blue\"",
+		"Ornata | stands | tall || \"Ornata stands tall\"",
+	}, "\n")
+
+	relations, err := ParseRelationsOutput(raw, chunk)
+	if err != nil {
+		t.Fatalf("parse relations: %v", err)
+	}
+	if len(relations) != 2 {
+		t.Fatalf("expected 2 relations, got %d", len(relations))
+	}
+}
+
+func TestParseRelationsOutputZero(t *testing.T) {
+	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	raw := "RELATIONS:\n"
+
+	relations, err := ParseRelationsOutput(raw, chunk)
+	if err != nil {
+		t.Fatalf("parse relations: %v", err)
+	}
+	if len(relations) != 0 {
+		t.Fatalf("expected zero relations, got %d", len(relations))
+	}
+}
+
+func TestParseRelationsOutputMalformed(t *testing.T) {
+	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "missing section", raw: "sky | is | blue || \"sky is blue\""},
+		{name: "missing delimiter", raw: "RELATIONS:\n sky | is | blue"},
+		{name: "missing triple", raw: "RELATIONS:\n sky || \"sky\""},
+		{name: "empty evidence", raw: "RELATIONS:\n sky | is | blue || \"\""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseRelationsOutput(tc.raw, chunk); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestFindEvidenceOffsetsMultipleOccurrences(t *testing.T) {
+	content := "Sky is blue. Sky is blue."
+	evidence := "Sky is blue"
+
+	var buffer bytes.Buffer
+	previousWriter := log.Writer()
+	previousFlags := log.Flags()
+	log.SetOutput(&buffer)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(previousWriter)
+		log.SetFlags(previousFlags)
+	}()
+
+	start, end, err := findEvidenceOffsets(content, evidence)
+	if err != nil {
+		t.Fatalf("find evidence offsets: %v", err)
+	}
+	if start != 0 || end != len(evidence) {
+		t.Fatalf("expected offsets 0-%d, got %d-%d", len(evidence), start, end)
+	}
+	if !strings.Contains(buffer.String(), "using first occurrence") {
+		t.Fatalf("expected warning for multiple occurrences")
+	}
+}
+
+func TestAssignRelationsWithUnassigned(t *testing.T) {
+	chunkID := "abcdef0123456789"
+	relations := []models.Relation{{
+		ChunkID:  chunkID,
+		Subject:  "Sky",
+		Verb:     "is",
+		Object:   "blue",
+		Evidence: "Sky is blue",
+		OffsetStartBytes: 0,
+		OffsetEndBytes:   11,
+	}}
+	claims := []models.Claim{{
+		ClaimID:          "aabbccddeeff0011",
+		ChunkID:          chunkID,
+		ClaimText:        "Sky is blue",
+		Evidence:         "Sky is blue",
+		OffsetStartBytes: 0,
+		OffsetEndBytes:   11,
+		FullSentence:     "Sky is blue.",
+	}}
+
+	assigned, err := AssignRelations(chunkID, relations, claims)
+	if err != nil {
+		t.Fatalf("assign relations: %v", err)
+	}
+	if assigned[0].ClaimID != claims[0].ClaimID {
+		t.Fatalf("expected claim ID to be assigned")
+	}
+
+	assigned, err = AssignRelations(chunkID, relations, []models.Claim{})
+	if err != nil {
+		t.Fatalf("assign relations unassigned: %v", err)
+	}
+	if !strings.Contains(assigned[0].ClaimID, "unassigned") {
+		t.Fatalf("expected unassigned claim ID, got %s", assigned[0].ClaimID)
+	}
+}
+
+func TestPhase2FixtureParsing(t *testing.T) {
+	fixtureDir := filepath.Join("..", "testdata", "fixtures")
+	chunk := models.Chunk{
+		ChunkID: "abcdef0123456789",
+		Content: "The sky is blue. Ornata stands tall.",
+	}
+
+	payload, err := os.ReadFile(filepath.Join(fixtureDir, "phase2_relations.txt"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	relations, err := ParseRelationsOutput(string(payload), chunk)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	if len(relations) != 2 {
+		t.Fatalf("expected 2 relations, got %d", len(relations))
+	}
+
+	payload, err = os.ReadFile(filepath.Join(fixtureDir, "phase2_zero.txt"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	relations, err = ParseRelationsOutput(string(payload), chunk)
+	if err != nil {
+		t.Fatalf("parse fixture zero: %v", err)
+	}
+	if len(relations) != 0 {
+		t.Fatalf("expected zero relations, got %d", len(relations))
+	}
+
+	payload, err = os.ReadFile(filepath.Join(fixtureDir, "phase2_malformed.txt"))
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	if _, err := ParseRelationsOutput(string(payload), chunk); err == nil {
+		t.Fatalf("expected malformed fixture to fail")
+	}
+}

@@ -34,3 +34,4 @@ phase*.md
 .DS_Store
 Thumbs.db
 .opencode
+./lorectl
