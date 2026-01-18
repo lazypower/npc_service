@@ -18,22 +18,24 @@ type LLMClient interface {
 
 // Client represents an LLM backend client
 type Client struct {
-	BaseURL    string
-	Model      string
-	APIKey     string
-	HTTPClient *http.Client
-	Debug      bool
+	BaseURL      string
+	Model        string
+	APIKey       string
+	Temperature  float64
+	HTTPClient   *http.Client
+	Debug        bool
 }
 
 var _ LLMClient = (*Client)(nil)
 
 // Config holds LLM configuration
 type Config struct {
-	BaseURL string
-	Model   string
-	APIKey  string
-	Timeout time.Duration
-	Debug   bool
+	BaseURL     string
+	Model       string
+	APIKey      string
+	Timeout     time.Duration
+	Debug       bool
+	Temperature float64
 }
 
 // NewClient creates a new LLM client
@@ -43,10 +45,11 @@ func NewClient(cfg Config) *Client {
 	}
 
 	return &Client{
-		BaseURL: cfg.BaseURL,
-		Model:   cfg.Model,
-		APIKey:  cfg.APIKey,
-		Debug:   cfg.Debug,
+		BaseURL:     cfg.BaseURL,
+		Model:       cfg.Model,
+		APIKey:      cfg.APIKey,
+		Temperature: cfg.Temperature,
+		Debug:       cfg.Debug,
 		HTTPClient: &http.Client{
 			Timeout: cfg.Timeout,
 		},
@@ -60,23 +63,29 @@ type GenerateRequest struct {
 	Temperature float64 `json:"temperature"`
 	TopP        float64 `json:"top_p"`
 	MaxTokens   int     `json:"max_tokens,omitempty"`
-	Stream      bool    `json:"stream,omitempty"`
+	Stream      bool    `json:"stream"`
 }
 
 // GenerateResponse represents an LLM generation response
 type GenerateResponse struct {
-	Text   string `json:"text"`
-	Model  string `json:"model"`
-	Tokens int    `json:"tokens"`
+	Text     string `json:"text"`
+	Response string `json:"response"`
+	Model    string `json:"model"`
+	Tokens   int    `json:"tokens"`
 }
 
 // Generate sends a prompt to the LLM and returns the response
 // Spec reference: Section 7.3 (temperature=0, top_p=1)
 func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
+	temperature := c.Temperature
+	if temperature == 0 {
+		temperature = 0.0
+	}
+
 	req := GenerateRequest{
 		Model:       c.Model,
 		Prompt:      prompt,
-		Temperature: 0.0, // Deterministic
+		Temperature: temperature,
 		TopP:        1.0,
 		MaxTokens:   2000,
 		Stream:      false,
@@ -129,7 +138,14 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 
-	return genResp.Text, nil
+	if genResp.Text != "" {
+		return genResp.Text, nil
+	}
+	if genResp.Response != "" {
+		return genResp.Response, nil
+	}
+
+	return "", fmt.Errorf("empty LLM response")
 }
 
 // MockClient provides a mock LLM for testing

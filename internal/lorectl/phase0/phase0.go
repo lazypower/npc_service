@@ -42,6 +42,7 @@ const Phase0Prompt = `ABSOLUTE RULES — DO NOT BREAK:
 - Do NOT infer meaning
 - Do NOT interpret lists or fragments as claims
 - Do NOT treat names bullets or descriptors as factual statements if they lack verbs
+- Ignore headings and titles when determining eligibility. Only evaluate full sentences that contain verbs.
 
 OUTPUT FORMAT REQUIREMENTS — DO NOT BREAK:
 - Each field must be on its own line
@@ -56,6 +57,7 @@ eligible_for_extraction: true
 reason: <short reason under 12 words>
 confidence: <integer 0-100>
 
+When evaluating eligibility, analyze all sentences inside <document>, not only the first line or heading.
 ---
 <document>
 %s

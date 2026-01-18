@@ -36,6 +36,7 @@ func TestConfigIntegration(t *testing.T) {
 		// Test 2: Create ./lorectl.yaml - should be found
 		localConfig := `llm:
   model: "local-model"
+  temperature: 0.4
 workspace:
   path: "./local-workspace"`
 
@@ -52,6 +53,9 @@ workspace:
 		}
 		if cfg.Workspace.Path != "./local-workspace" {
 			t.Errorf("Expected local workspace path, got %s", cfg.Workspace.Path)
+		}
+		if cfg.LLM.Temperature != 0.4 {
+			t.Errorf("Expected local temperature 0.4, got %v", cfg.LLM.Temperature)
 		}
 
 		// Test 3: Create home config - local should take precedence

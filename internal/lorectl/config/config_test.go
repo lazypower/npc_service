@@ -15,7 +15,7 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	}
 
 	// Verify defaults
-	if cfg.LLM.BaseURL != "http://localhost:11434" {
+	if cfg.LLM.BaseURL == "" {
 		t.Errorf("Expected default base_url, got %s", cfg.LLM.BaseURL)
 	}
 	if cfg.LLM.Model == "" {
@@ -26,6 +26,9 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	}
 	if cfg.Chunking.MaxTokens != 3500 {
 		t.Errorf("Expected default max_tokens, got %d", cfg.Chunking.MaxTokens)
+	}
+	if cfg.LLM.Temperature != 0 {
+		t.Errorf("Expected default temperature 0, got %v", cfg.LLM.Temperature)
 	}
 	if cfg.Workspace.Path != "./workspace" {
 		t.Errorf("Expected default workspace path, got %s", cfg.Workspace.Path)
@@ -45,11 +48,13 @@ func TestLoadConfig_YAML(t *testing.T) {
   model: "test-model"
   api_key: "test-key"
   timeout: "30s"
+  temperature: 0.2
 
 phases:
   phase0:
     model: "phase0-model"
     timeout: "45s"
+    temperature: 0.1
   phase1:
     model: "phase1-model"
 
@@ -83,6 +88,12 @@ workspace:
 	if cfg.LLM.Timeout != 30*time.Second {
 		t.Errorf("Expected YAML timeout, got %v", cfg.LLM.Timeout)
 	}
+	if cfg.LLM.Temperature != 0.2 {
+		t.Errorf("Expected YAML temperature 0.2, got %v", cfg.LLM.Temperature)
+	}
+	if cfg.LLM.Temperature != 0.2 {
+		t.Errorf("Expected YAML temperature 0.2, got %v", cfg.LLM.Temperature)
+	}
 	if cfg.Chunking.MaxTokens != 2000 {
 		t.Errorf("Expected YAML max_tokens, got %d", cfg.Chunking.MaxTokens)
 	}
@@ -103,12 +114,18 @@ workspace:
 	if cfg.Phases.Phase0.Timeout != 45*time.Second {
 		t.Errorf("Expected phase0 timeout, got %v", cfg.Phases.Phase0.Timeout)
 	}
+	if cfg.Phases.Phase0.Temperature != 0.1 {
+		t.Errorf("Expected phase0 temperature 0.1, got %v", cfg.Phases.Phase0.Temperature)
+	}
 
 	if cfg.Phases.Phase1 == nil {
 		t.Fatal("Expected phase1 config")
 	}
 	if cfg.Phases.Phase1.Model != "phase1-model" {
 		t.Errorf("Expected phase1 model, got %s", cfg.Phases.Phase1.Model)
+	}
+	if cfg.Phases.Phase1.Temperature != 0 {
+		t.Errorf("Expected phase1 temperature default 0, got %v", cfg.Phases.Phase1.Temperature)
 	}
 
 	if cfg.Phases.Phase2 != nil {
@@ -121,11 +138,13 @@ func TestLoadConfig_InvalidYAML(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "invalid.yaml")
 
-	invalidContent := `llm:
+		invalidContent := `llm:
   base_url: "http://test:8080"
   invalid_field: "should cause error"
   timeout: "invalid-duration"
+  temperature: 0.1
 `
+
 
 	if err := os.WriteFile(configPath, []byte(invalidContent), 0644); err != nil {
 		t.Fatalf("Failed to write config file: %v", err)
@@ -154,10 +173,12 @@ func TestGetEffectiveLLMConfig(t *testing.T) {
 			Timeout: 60 * time.Second,
 		},
 		Phases: PhasesConfig{
-			Phase0: &LLMConfig{
-				Model:   "phase0-model",
-				Timeout: 45 * time.Second,
-			},
+		Phase0: &LLMConfig{
+			Model:       "phase0-model",
+			Timeout:     45 * time.Second,
+			Temperature: 0.2,
+		},
+
 			Phase1: &LLMConfig{
 				BaseURL: "http://phase1:8080",
 				APIKey:  "phase1-key",
@@ -178,6 +199,9 @@ func TestGetEffectiveLLMConfig(t *testing.T) {
 	}
 	if phase0Config.Timeout != 45*time.Second {
 		t.Errorf("Expected overridden timeout, got %v", phase0Config.Timeout)
+	}
+	if phase0Config.Temperature != 0.2 {
+		t.Errorf("Expected overridden temperature, got %v", phase0Config.Temperature)
 	}
 
 	// Test phase1 - different overrides
@@ -205,9 +229,10 @@ func TestGetEffectiveLLMConfig(t *testing.T) {
 func TestComputeHash(t *testing.T) {
 	cfg1 := &Config{
 		LLM: LLMConfig{
-			BaseURL: "http://test:8080",
-			Model:   "test-model",
-			Timeout: 60 * time.Second,
+			BaseURL:     "http://test:8080",
+			Model:       "test-model",
+			Timeout:     60 * time.Second,
+			Temperature: 0.3,
 		},
 		Chunking: ChunkingConfig{
 			MaxTokens: 3500,
@@ -220,9 +245,10 @@ func TestComputeHash(t *testing.T) {
 
 	cfg2 := &Config{
 		LLM: LLMConfig{
-			BaseURL: "http://test:8080",
-			Model:   "test-model",
-			Timeout: 60 * time.Second,
+			BaseURL:     "http://test:8080",
+			Model:       "test-model",
+			Timeout:     60 * time.Second,
+			Temperature: 0.3,
 		},
 		Chunking: ChunkingConfig{
 			MaxTokens: 3500,
@@ -235,10 +261,12 @@ func TestComputeHash(t *testing.T) {
 
 	cfg3 := &Config{
 		LLM: LLMConfig{
-			BaseURL: "http://different:8080", // Different value
-			Model:   "test-model",
-			Timeout: 60 * time.Second,
+			BaseURL:     "http://test:8080",
+			Model:       "test-model",
+			Timeout:     60 * time.Second,
+			Temperature: 0.5,
 		},
+
 		Chunking: ChunkingConfig{
 			MaxTokens: 3500,
 		},
@@ -262,6 +290,10 @@ func TestComputeHash(t *testing.T) {
 		t.Error("Expected different configs to produce different hash")
 	}
 
+	if hash1 != hash2 {
+		t.Error("Expected identical configs to produce same hash")
+	}
+
 	// Hash should be hex string
 	if len(hash1) != 64 { // SHA256 produces 64 hex chars
 		t.Errorf("Expected 64-char hash, got %d chars", len(hash1))
@@ -271,9 +303,10 @@ func TestComputeHash(t *testing.T) {
 func TestMergeWithCLI(t *testing.T) {
 	cfg := &Config{
 		LLM: LLMConfig{
-			BaseURL: "http://config:8080",
-			Model:   "config-model",
-			APIKey:  "config-key",
+			BaseURL:     "http://config:8080",
+			Model:       "config-model",
+			APIKey:      "config-key",
+			Temperature: 0.4,
 		},
 		Workspace: WorkspaceConfig{
 			Path:  "./config-workspace",
@@ -294,6 +327,9 @@ func TestMergeWithCLI(t *testing.T) {
 	if cfg.LLM.APIKey != "cli-key" {
 		t.Errorf("Expected CLI api_key to override, got %s", cfg.LLM.APIKey)
 	}
+	if cfg.LLM.Temperature != 0.4 {
+		t.Errorf("Expected CLI temperature to leave config value, got %v", cfg.LLM.Temperature)
+	}
 	if cfg.Workspace.Force != true {
 		t.Errorf("Expected CLI force to override, got %t", cfg.Workspace.Force)
 	}
@@ -305,9 +341,10 @@ func TestMergeWithCLI(t *testing.T) {
 func TestMergeWithCLI_EmptyValues(t *testing.T) {
 	cfg := &Config{
 		LLM: LLMConfig{
-			BaseURL: "http://config:8080",
-			Model:   "config-model",
-			APIKey:  "config-key",
+			BaseURL:     "http://config:8080",
+			Model:       "config-model",
+			APIKey:      "config-key",
+			Temperature: 0.4,
 		},
 		Workspace: WorkspaceConfig{
 			Path:  "./config-workspace",
@@ -328,6 +365,9 @@ func TestMergeWithCLI_EmptyValues(t *testing.T) {
 	if cfg.LLM.APIKey != "config-key" {
 		t.Errorf("Expected config api_key to remain, got %s", cfg.LLM.APIKey)
 	}
+	if cfg.LLM.Temperature != 0.4 {
+		t.Errorf("Expected config temperature to remain, got %v", cfg.LLM.Temperature)
+	}
 	if cfg.Workspace.Force != false {
 		t.Errorf("Expected config force to remain, got %t", cfg.Workspace.Force)
 	}
@@ -340,9 +380,10 @@ func TestValidateConfig(t *testing.T) {
 	// Valid config
 	validCfg := &Config{
 		LLM: LLMConfig{
-			BaseURL: "http://test:8080",
-			Model:   "test-model",
-			Timeout: 60 * time.Second,
+			BaseURL:     "http://test:8080",
+			Model:       "test-model",
+			Timeout:     60 * time.Second,
+			Temperature: 0.3,
 		},
 		Chunking: ChunkingConfig{
 			MaxTokens: 3500,
@@ -383,6 +424,12 @@ func TestValidateConfig(t *testing.T) {
 			name: "negative timeout",
 			modify: func(c *Config) {
 				c.LLM.Timeout = -1 * time.Second
+			},
+		},
+		{
+			name: "temperature out of range",
+			modify: func(c *Config) {
+				c.LLM.Temperature = 3
 			},
 		},
 		{

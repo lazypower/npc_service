@@ -169,11 +169,12 @@ func initWorkspaceWithConfig(cfg *config.Config) error {
 func createLLMClient(cfg *config.Config, phase string) *llm.Client {
 	llmCfg := cfg.GetEffectiveLLMConfig(phase)
 	return llm.NewClient(llm.Config{
-		BaseURL: llmCfg.BaseURL,
-		Model:   llmCfg.Model,
-		APIKey:  llmCfg.APIKey,
-		Timeout: llmCfg.Timeout,
-		Debug:   debugFlag,
+		BaseURL:     llmCfg.BaseURL,
+		Model:       llmCfg.Model,
+		APIKey:      llmCfg.APIKey,
+		Timeout:     llmCfg.Timeout,
+		Debug:       debugFlag,
+		Temperature: llmCfg.Temperature,
 	})
 }
 

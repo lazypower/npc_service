@@ -16,6 +16,9 @@ coverage.html
 # Audio files
 audio/
 
+# lorectl workspace
+workspace/
+
 # Node modules (wscat only)
 node_modules/
 package-lock.json

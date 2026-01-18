@@ -22,10 +22,11 @@ type Config struct {
 
 // LLMConfig defines global LLM defaults
 type LLMConfig struct {
-	BaseURL string        `mapstructure:"base_url"`
-	APIKey  string        `mapstructure:"api_key"`
-	Model   string        `mapstructure:"model"`
-	Timeout time.Duration `mapstructure:"timeout"`
+	BaseURL     string        `mapstructure:"base_url"`
+	APIKey      string        `mapstructure:"api_key"`
+	Model       string        `mapstructure:"model"`
+	Timeout     time.Duration `mapstructure:"timeout"`
+	Temperature float64       `mapstructure:"temperature"`
 }
 
 // PhasesConfig defines per-phase LLM overrides
@@ -120,6 +121,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("llm.api_key", "")
 	v.SetDefault("llm.model", "llama3")
 	v.SetDefault("llm.timeout", "60s")
+	v.SetDefault("llm.temperature", 0.0)
 
 	// Chunking defaults
 	v.SetDefault("chunking.max_tokens", 3500)
@@ -140,6 +142,9 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.LLM.Timeout <= 0 {
 		return fmt.Errorf("llm.timeout must be positive")
+	}
+	if cfg.LLM.Temperature < 0 || cfg.LLM.Temperature > 2 {
+		return fmt.Errorf("llm.temperature must be between 0 and 2")
 	}
 
 	// Validate chunking config
@@ -177,6 +182,9 @@ func validateLLMConfig(cfg *LLMConfig, prefix string) error {
 	if cfg.Timeout < 0 {
 		return fmt.Errorf("%s.timeout must be positive when specified", prefix)
 	}
+	if cfg.Temperature < 0 || cfg.Temperature > 2 {
+		return fmt.Errorf("%s.temperature must be between 0 and 2", prefix)
+	}
 	return nil
 }
 
@@ -212,6 +220,9 @@ func (c *Config) GetEffectiveLLMConfig(phase string) LLMConfig {
 	if override.Timeout != 0 {
 		result.Timeout = override.Timeout
 	}
+	if override.Temperature != 0 {
+		result.Temperature = override.Temperature
+	}
 
 	return result
 }
@@ -219,26 +230,26 @@ func (c *Config) GetEffectiveLLMConfig(phase string) LLMConfig {
 // ComputeHash computes a hash of the effective configuration for deterministic reprocessing
 func (c *Config) ComputeHash() string {
 	// Create a deterministic string representation of the config
-	data := fmt.Sprintf("llm:%s:%s:%s:%s|chunking:%d|workspace:%s:%t",
-		c.LLM.BaseURL, c.LLM.APIKey, c.LLM.Model, c.LLM.Timeout,
+	data := fmt.Sprintf("llm:%s:%s:%s:%s:%0.3f|chunking:%d|workspace:%s:%t",
+		c.LLM.BaseURL, c.LLM.APIKey, c.LLM.Model, c.LLM.Timeout, c.LLM.Temperature,
 		c.Chunking.MaxTokens,
 		c.Workspace.Path, c.Workspace.Force)
 
 	// Add phase overrides if present
 	if c.Phases.Phase0 != nil {
-		data += fmt.Sprintf("|phase0:%s:%s:%s:%s",
+		data += fmt.Sprintf("|phase0:%s:%s:%s:%s:%0.3f",
 			c.Phases.Phase0.BaseURL, c.Phases.Phase0.APIKey,
-			c.Phases.Phase0.Model, c.Phases.Phase0.Timeout)
+			c.Phases.Phase0.Model, c.Phases.Phase0.Timeout, c.Phases.Phase0.Temperature)
 	}
 	if c.Phases.Phase1 != nil {
-		data += fmt.Sprintf("|phase1:%s:%s:%s:%s",
+		data += fmt.Sprintf("|phase1:%s:%s:%s:%s:%0.3f",
 			c.Phases.Phase1.BaseURL, c.Phases.Phase1.APIKey,
-			c.Phases.Phase1.Model, c.Phases.Phase1.Timeout)
+			c.Phases.Phase1.Model, c.Phases.Phase1.Timeout, c.Phases.Phase1.Temperature)
 	}
 	if c.Phases.Phase2 != nil {
-		data += fmt.Sprintf("|phase2:%s:%s:%s:%s",
+		data += fmt.Sprintf("|phase2:%s:%s:%s:%s:%0.3f",
 			c.Phases.Phase2.BaseURL, c.Phases.Phase2.APIKey,
-			c.Phases.Phase2.Model, c.Phases.Phase2.Timeout)
+			c.Phases.Phase2.Model, c.Phases.Phase2.Timeout, c.Phases.Phase2.Temperature)
 	}
 
 	hash := sha256.Sum256([]byte(data))
