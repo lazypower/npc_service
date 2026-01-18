@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"time"
 )
@@ -21,6 +22,7 @@ type Client struct {
 	Model      string
 	APIKey     string
 	HTTPClient *http.Client
+	Debug      bool
 }
 
 var _ LLMClient = (*Client)(nil)
@@ -31,6 +33,7 @@ type Config struct {
 	Model   string
 	APIKey  string
 	Timeout time.Duration
+	Debug   bool
 }
 
 // NewClient creates a new LLM client
@@ -43,6 +46,7 @@ func NewClient(cfg Config) *Client {
 		BaseURL: cfg.BaseURL,
 		Model:   cfg.Model,
 		APIKey:  cfg.APIKey,
+		Debug:   cfg.Debug,
 		HTTPClient: &http.Client{
 			Timeout: cfg.Timeout,
 		},
@@ -81,6 +85,11 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("marshal request: %w", err)
 	}
 
+	if c.Debug {
+		log.Printf("LLM request to %s/generate\n", c.BaseURL)
+		log.Printf("LLM request body: %s\n", string(body))
+	}
+
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+"/generate", bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
@@ -99,11 +108,22 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
+		if c.Debug {
+			log.Printf("LLM error response: %s\n", string(body))
+		}
 		return "", fmt.Errorf("LLM error %d: %s", resp.StatusCode, string(body))
 	}
 
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read response: %w", err)
+	}
+	if c.Debug {
+		log.Printf("LLM response body: %s\n", string(body))
+	}
+
 	var genResp GenerateResponse
-	if err := json.NewDecoder(resp.Body).Decode(&genResp); err != nil {
+	if err := json.Unmarshal(body, &genResp); err != nil {
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 

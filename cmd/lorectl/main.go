@@ -29,6 +29,7 @@ var (
 	forceFlag     bool
 	configPath    string
 	workspacePath string
+	debugFlag     bool
 	exitFunc      = os.Exit
 )
 
@@ -170,6 +171,7 @@ func createLLMClient(cfg *config.Config, phase string) *llm.Client {
 		Model:   llmCfg.Model,
 		APIKey:  llmCfg.APIKey,
 		Timeout: llmCfg.Timeout,
+		Debug:   debugFlag,
 	})
 }
 
@@ -181,6 +183,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&llmAPIKey, "llm-api-key", "", "LLM API key (overrides config)")
 	rootCmd.PersistentFlags().BoolVar(&forceFlag, "force", false, "Force reprocessing of existing outputs (overrides config)")
 	rootCmd.PersistentFlags().StringVar(&workspacePath, "workspace", "", "Workspace directory path (overrides config)")
+	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Log LLM request/response payloads")
 
 	// Add subcommands
 	rootCmd.AddCommand(chunkCmd)

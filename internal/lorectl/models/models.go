@@ -12,7 +12,7 @@ type Chunk struct {
 // ChunkMetadata represents Phase 0 output (<chunk_id>.json)
 // Spec reference: Section 13.1, 14.1
 type ChunkMetadata struct {
-	SchemaVersion         string `json:"schema_version"`         // MUST be "0.3"
+	SchemaVersion         string `json:"schema_version"` // MUST be "0.3"
 	ChunkID               string `json:"chunk_id"`
 	EligibleForExtraction bool   `json:"eligible_for_extraction"`
 	Reason                string `json:"reason"`
@@ -65,9 +65,9 @@ type Relation struct {
 // Spec reference: Section 13.1
 // NOTE: This is an INDEX, not a content store. It contains only metadata.
 type DocumentChunks struct {
-	SchemaVersion string                `json:"schema_version"` // MUST be "0.3"
-	Document      string                `json:"document"`
-	Chunks        []ChunkManifestEntry  `json:"chunks"`
+	SchemaVersion string               `json:"schema_version"` // MUST be "0.3"
+	Document      string               `json:"document"`
+	Chunks        []ChunkManifestEntry `json:"chunks"`
 }
 
 // ChunkManifestEntry is a reference to a chunk (ID + metadata only, NO content)

@@ -97,13 +97,13 @@ func TestCheckChunkStatusComplete(t *testing.T) {
 		}
 
 		relations := []models.Relation{{
-			RelationID:      "chunk_0000",
-			ClaimID:         "aabbccddeeff0011",
-			ChunkID:         "chunk",
-			Subject:         "Sky",
-			Verb:            "is",
-			Object:          "blue",
-			Evidence:        "Sky is blue",
+			RelationID:       "chunk_0000",
+			ClaimID:          "aabbccddeeff0011",
+			ChunkID:          "chunk",
+			Subject:          "Sky",
+			Verb:             "is",
+			Object:           "blue",
+			Evidence:         "Sky is blue",
 			OffsetStartBytes: 0,
 			OffsetEndBytes:   11,
 		}}

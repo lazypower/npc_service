@@ -94,11 +94,11 @@ func TestFindEvidenceOffsetsMultipleOccurrences(t *testing.T) {
 func TestAssignRelationsWithUnassigned(t *testing.T) {
 	chunkID := "abcdef0123456789"
 	relations := []models.Relation{{
-		ChunkID:  chunkID,
-		Subject:  "Sky",
-		Verb:     "is",
-		Object:   "blue",
-		Evidence: "Sky is blue",
+		ChunkID:          chunkID,
+		Subject:          "Sky",
+		Verb:             "is",
+		Object:           "blue",
+		Evidence:         "Sky is blue",
 		OffsetStartBytes: 0,
 		OffsetEndBytes:   11,
 	}}

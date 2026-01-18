@@ -169,7 +169,7 @@ func RelationsExist(chunkID string) bool {
 // WriteWorkspaceMetadata writes workspace metadata (workspace.metadata.json)
 func WriteWorkspaceMetadata(configHash string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	
+
 	// Check if metadata already exists to preserve created_at
 	existing, err := ReadWorkspaceMetadata()
 	createdAt := now

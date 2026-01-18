@@ -76,7 +76,7 @@ func ValidateChunkID(chunkID string) error {
 func splitByParagraphs(content string, maxTokens int) []string {
 	// Simple implementation: split on double newlines, respect maxTokens
 	paragraphs := strings.Split(content, "\n\n")
-	
+
 	var chunks []string
 	var currentChunk strings.Builder
 	currentTokens := 0
@@ -88,7 +88,7 @@ func splitByParagraphs(content string, maxTokens int) []string {
 		}
 
 		paragraphTokens := estimateTokens(paragraph)
-		
+
 		// If this paragraph alone exceeds maxTokens, split it further
 		if paragraphTokens > maxTokens {
 			// If we have content in current chunk, finalize it
@@ -97,7 +97,7 @@ func splitByParagraphs(content string, maxTokens int) []string {
 				currentChunk.Reset()
 				currentTokens = 0
 			}
-			
+
 			// Split large paragraph by sentences
 			sentences := strings.Split(paragraph, ". ")
 			for i, sentence := range sentences {
@@ -108,14 +108,14 @@ func splitByParagraphs(content string, maxTokens int) []string {
 				if sentence == "" {
 					continue
 				}
-				
+
 				sentenceTokens := estimateTokens(sentence)
 				if currentTokens+sentenceTokens > maxTokens && currentChunk.Len() > 0 {
 					chunks = append(chunks, currentChunk.String())
 					currentChunk.Reset()
 					currentTokens = 0
 				}
-				
+
 				if currentChunk.Len() > 0 {
 					currentChunk.WriteString(" ")
 				}
