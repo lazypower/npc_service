@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"npc_service/internal/lorectl/models"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // OutputError marks malformed Phase 1 outputs.
@@ -31,6 +33,29 @@ type LLMClient interface {
 }
 
 var claimIDRegex = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+var markdownImageRegex = regexp.MustCompile(`!\[([^\]]*)\]\([^)]+\)`)
+var markdownLinkRegex = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
+var markdownHeadingRegex = regexp.MustCompile(`(?m)^\s{0,3}#+\s*`)
+var markdownBoldAsteriskRegex = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+var markdownBoldUnderscoreRegex = regexp.MustCompile(`__([^_]+)__`)
+var markdownItalicAsteriskRegex = regexp.MustCompile(`\*([^*]+)\*`)
+var markdownItalicUnderscoreRegex = regexp.MustCompile(`_([^_]+)_`)
+
+var unicodeStripChars = map[rune]struct{}{
+	'\u200B': {},
+	'\u200C': {},
+	'\u200D': {},
+	'\u2060': {},
+	'\u00AD': {},
+}
+
+var debugEvidenceChecks bool
+
+// SetDebug enables or disables debug logging for evidence validation.
+func SetDebug(enabled bool) {
+	debugEvidenceChecks = enabled
+}
 
 // Phase1Prompt is the full Phase 1 LLM prompt
 // Spec reference: Appendix B + Section 19.1
@@ -54,6 +79,13 @@ RULES:
 8. Do not infer missing subjects, verbs, or objects. Use only what appears in the text.
 9. Split multi-fact sentences into multiple bullet points.
 
+Evidence must be the SMALLEST POSSIBLE continuous substring that supports the claim.
+Do NOT output entire sentences as evidence.
+Do NOT normalize grammar, spacing, punctuation, or casing.
+Do NOT merge multiple separate text spans into one.
+Only output ONE contiguous substring that appears exactly, byte-for-byte, in the raw input.
+If no such substring exists, OMIT THE CLAIM.
+
 For each claim, include the full original sentence containing the evidence.
 Format:
 CLAIMS:
@@ -63,6 +95,71 @@ CLAIMS:
 <document>
 %s
 </document>`
+
+// CleanMarkdown removes common markdown syntax for evidence matching.
+func CleanMarkdown(input string) string {
+	cleaned := markdownImageRegex.ReplaceAllString(input, "$1")
+	cleaned = markdownLinkRegex.ReplaceAllString(cleaned, "$1")
+	cleaned = markdownHeadingRegex.ReplaceAllString(cleaned, "")
+	cleaned = markdownBoldAsteriskRegex.ReplaceAllString(cleaned, "$1")
+	cleaned = markdownBoldUnderscoreRegex.ReplaceAllString(cleaned, "$1")
+	cleaned = markdownItalicAsteriskRegex.ReplaceAllString(cleaned, "$1")
+	cleaned = markdownItalicUnderscoreRegex.ReplaceAllString(cleaned, "$1")
+	cleaned = strings.ReplaceAll(cleaned, "*", "")
+	cleaned = strings.ReplaceAll(cleaned, "_", "")
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	return cleaned
+}
+
+func normalizeUnicode(input string) string {
+	cleaned := CleanMarkdown(input)
+	normalized := norm.NFKC.String(cleaned)
+	var builder strings.Builder
+	builder.Grow(len(normalized))
+	for _, r := range normalized {
+		if _, found := unicodeStripChars[r]; found {
+			continue
+		}
+		switch r {
+		case '\u00A0':
+			builder.WriteRune(' ')
+		case '\u2013', '\u2014', '\u2015':
+			builder.WriteRune('-')
+		case '\u201C', '\u201D':
+			builder.WriteRune('"')
+		case '\u2018', '\u2019':
+			builder.WriteRune('\'')
+		default:
+			builder.WriteRune(r)
+		}
+	}
+	collapsed := strings.Join(strings.Fields(builder.String()), " ")
+	return strings.ToLower(collapsed)
+}
+
+func normalizeEvidenceInputs(chunk, evidence string) (string, string, string, string) {
+	chunkRaw := chunk
+	evidenceRaw := evidence
+	chunkNorm := normalizeUnicode(chunk)
+	evidenceNorm := normalizeUnicode(evidence)
+	return chunkRaw, chunkNorm, evidenceRaw, evidenceNorm
+}
+
+func matchEvidence(chunk, evidence string) (int, int, bool) {
+	_, chunkNorm, _, evidenceNorm := normalizeEvidenceInputs(chunk, evidence)
+	if evidenceNorm == "" || chunkNorm == "" {
+		return 0, 0, false
+	}
+
+	idx := strings.Index(chunkNorm, evidenceNorm)
+	if idx == -1 {
+		return 0, 0, false
+	}
+
+	return idx, idx + len(evidenceNorm), true
+}
 
 // RunPhase1 executes Phase 1 on a chunk
 // Spec reference: Section 3 (Phase 1)
@@ -147,6 +244,20 @@ func parseClaimLine(line string, chunk models.Chunk) (models.Claim, error) {
 	if fullSentence == "" {
 		return models.Claim{}, fmt.Errorf("empty full_sentence in claim line")
 	}
+
+	chunkRaw, chunkNorm, evidenceRaw, evidenceNorm := normalizeEvidenceInputs(chunk.Content, evidence)
+	startNorm, endNorm, matched := matchEvidence(chunk.Content, evidence)
+	if debugEvidenceChecks {
+		log.Printf("Phase 1 evidence check: evidence_raw=%q evidence_norm=%q chunk_raw=%q chunk_norm=%q matched=%t", evidenceRaw, evidenceNorm, chunkRaw, chunkNorm, matched)
+	}
+	if !matched {
+		if debugEvidenceChecks {
+			log.Printf("Phase 1 evidence mismatch: evidence_raw=%q evidence_norm=%q chunk_raw=%q chunk_norm=%q", evidenceRaw, evidenceNorm, chunkRaw, chunkNorm)
+		}
+		return models.Claim{}, fmt.Errorf("evidence not found in chunk: %s", evidence)
+	}
+	_ = startNorm
+	_ = endNorm
 
 	offsetStart, offsetEnd, err := findEvidenceOffsets(chunk.Content, evidence, fullSentence)
 	if err != nil {

@@ -179,6 +179,11 @@ lorectl-test:
     @echo "Running lorectl tests..."
     devbox run go test ./internal/lorectl/...
 
+# Run lorectl fuzz tests
+lorectl-fuzz:
+    @echo "Running lorectl fuzz tests..."
+    devbox run go test ./internal/lorectl/phase1 -run Fuzz -fuzz=FuzzEvidenceMatching
+
 # Run lorectl with args
 lorectl-run *ARGS:
     @echo "Running lorectl..."

@@ -126,6 +126,7 @@ func loadEffectiveConfig() (*config.Config, error) {
 
 	// Merge CLI flags (highest precedence)
 	cfg.MergeWithCLI(llmBaseURL, llmModel, llmAPIKey, forceFlag, workspacePath)
+	setPhaseDebugging()
 
 	return cfg, nil
 }
@@ -176,6 +177,10 @@ func createLLMClient(cfg *config.Config, phase string) *llm.Client {
 		Debug:       debugFlag,
 		Temperature: llmCfg.Temperature,
 	})
+}
+
+func setPhaseDebugging() {
+	phase1.SetDebug(debugFlag)
 }
 
 func init() {
