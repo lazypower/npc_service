@@ -1,5 +1,6 @@
 # Binaries
 asterine-router
+/lorectl
 *.exe
 *.dll
 *.so
@@ -24,7 +25,7 @@ AGENTS.md
 phase*.md
 
 # lorectl config
-lorectl.yaml
+/lorectl.yaml
 
 # IDE
 .vscode/

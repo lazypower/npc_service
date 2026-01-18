@@ -172,7 +172,7 @@ install-tools:
 # Build lorectl
 lorectl-build:
     @echo "Building lorectl..."
-    devbox run go build -o lorectl cmd/lorectl/main.go
+    devbox run go build -ldflags="-X main.version=$(git rev-parse --short HEAD)" -o lorectl cmd/lorectl/main.go
 
 # Run lorectl tests
 lorectl-test:

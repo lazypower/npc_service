@@ -60,6 +60,7 @@ type GenerateRequest struct {
 	Temperature float64 `json:"temperature"`
 	TopP        float64 `json:"top_p"`
 	MaxTokens   int     `json:"max_tokens,omitempty"`
+	Stream      bool    `json:"stream,omitempty"`
 }
 
 // GenerateResponse represents an LLM generation response
@@ -78,6 +79,7 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		Temperature: 0.0, // Deterministic
 		TopP:        1.0,
 		MaxTokens:   2000,
+		Stream:      false,
 	}
 
 	body, err := json.Marshal(req)

@@ -30,6 +30,7 @@ var (
 	configPath    string
 	workspacePath string
 	debugFlag     bool
+	version       = "dev"
 	exitFunc      = os.Exit
 )
 
@@ -41,9 +42,10 @@ func main() {
 }
 
 var rootCmd = &cobra.Command{
-	Use:   "lorectl",
-	Short: "Lore Compiler - Extract structured data from worldbuilding text",
-	Long:  `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
+	Use:     "lorectl",
+	Short:   "Lore Compiler - Extract structured data from worldbuilding text",
+	Long:    `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
+	Version: version,
 }
 
 var chunkCmd = &cobra.Command{
@@ -184,6 +186,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&forceFlag, "force", false, "Force reprocessing of existing outputs (overrides config)")
 	rootCmd.PersistentFlags().StringVar(&workspacePath, "workspace", "", "Workspace directory path (overrides config)")
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Log LLM request/response payloads")
+	rootCmd.SetVersionTemplate("lorectl {{.Version}}\n")
 
 	// Add subcommands
 	rootCmd.AddCommand(chunkCmd)
