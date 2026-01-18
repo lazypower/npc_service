@@ -9,17 +9,18 @@ import (
 	"testing"
 
 	"npc_service/internal/lorectl/models"
+	"npc_service/internal/lorectl/phase1"
 )
 
 func TestParseRelationsOutputValid(t *testing.T) {
 	chunk := models.Chunk{
 		ChunkID: "abcdef0123456789",
-		Content: "The sky is blue. Ornata stands tall.",
+		Content: phase1.SanitizeText("The sky is blue. Ornata stands tall."),
 	}
 	raw := strings.Join([]string{
 		"RELATIONS:",
 		"sky | is | blue || \"sky is blue\"",
-		"Ornata | stands | tall || \"Ornata stands tall\"",
+		"ornata | stands | tall || \"ornata stands tall\"",
 	}, "\n")
 
 	relations, err := ParseRelationsOutput(raw, chunk)
@@ -32,7 +33,7 @@ func TestParseRelationsOutputValid(t *testing.T) {
 }
 
 func TestParseRelationsOutputZero(t *testing.T) {
-	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: phase1.SanitizeText("irrelevant")}
 	raw := "RELATIONS:\n"
 
 	relations, err := ParseRelationsOutput(raw, chunk)
@@ -45,7 +46,7 @@ func TestParseRelationsOutputZero(t *testing.T) {
 }
 
 func TestParseRelationsOutputMalformed(t *testing.T) {
-	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: phase1.SanitizeText("irrelevant")}
 	cases := []struct {
 		name string
 		raw  string
@@ -66,8 +67,8 @@ func TestParseRelationsOutputMalformed(t *testing.T) {
 }
 
 func TestFindEvidenceOffsetsMultipleOccurrences(t *testing.T) {
-	content := "Sky is blue. Sky is blue."
-	evidence := "Sky is blue"
+	content := "sky is blue. sky is blue."
+	evidence := "sky is blue"
 
 	var buffer bytes.Buffer
 	previousWriter := log.Writer()
@@ -95,21 +96,21 @@ func TestAssignRelationsWithUnassigned(t *testing.T) {
 	chunkID := "abcdef0123456789"
 	relations := []models.Relation{{
 		ChunkID:          chunkID,
-		Subject:          "Sky",
+		Subject:          "sky",
 		Verb:             "is",
 		Object:           "blue",
-		Evidence:         "Sky is blue",
+		Evidence:         "sky is blue",
 		OffsetStartBytes: 0,
 		OffsetEndBytes:   11,
 	}}
 	claims := []models.Claim{{
 		ClaimID:          "aabbccddeeff0011",
 		ChunkID:          chunkID,
-		ClaimText:        "Sky is blue",
-		Evidence:         "Sky is blue",
+		ClaimText:        "sky is blue",
+		Evidence:         "sky is blue",
 		OffsetStartBytes: 0,
 		OffsetEndBytes:   11,
-		FullSentence:     "Sky is blue.",
+		FullSentence:     "sky is blue.",
 	}}
 
 	assigned, err := AssignRelations(chunkID, relations, claims)
@@ -133,7 +134,7 @@ func TestPhase2FixtureParsing(t *testing.T) {
 	fixtureDir := filepath.Join("..", "testdata", "fixtures")
 	chunk := models.Chunk{
 		ChunkID: "abcdef0123456789",
-		Content: "The sky is blue. Ornata stands tall.",
+		Content: phase1.SanitizeText("The sky is blue. Ornata stands tall."),
 	}
 
 	payload, err := os.ReadFile(filepath.Join(fixtureDir, "phase2_relations.txt"))

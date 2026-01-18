@@ -19,12 +19,12 @@ import (
 func TestParseClaimsOutputValid(t *testing.T) {
 	chunk := models.Chunk{
 		ChunkID: "abcdef0123456789",
-		Content: "The city of Ornata stands tall. It was founded in 1204.",
+		Content: SanitizeText("The city of Ornata stands tall. It was founded in 1204."),
 	}
 	raw := strings.Join([]string{
 		"CLAIMS:",
-		"- Ornata stands tall | Ornata stands tall | The city of Ornata stands tall.",
-		"- Ornata was founded in 1204 | founded in 1204 | It was founded in 1204.",
+		"- ornata stands tall | ornata stands tall | the city of ornata stands tall.",
+		"- ornata was founded in 1204 | founded in 1204 | it was founded in 1204.",
 	}, "\n")
 
 	claims, err := ParseClaimsOutput(raw, chunk)
@@ -40,7 +40,7 @@ func TestParseClaimsOutputValid(t *testing.T) {
 }
 
 func TestParseClaimsOutputZeroClaims(t *testing.T) {
-	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: SanitizeText("irrelevant")}
 	raw := "CLAIMS:\n"
 
 	claims, err := ParseClaimsOutput(raw, chunk)
@@ -53,7 +53,7 @@ func TestParseClaimsOutputZeroClaims(t *testing.T) {
 }
 
 func TestParseClaimsOutputMalformed(t *testing.T) {
-	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: SanitizeText("irrelevant")}
 	cases := []struct {
 		name string
 		raw  string
@@ -75,9 +75,9 @@ func TestParseClaimsOutputMalformed(t *testing.T) {
 }
 
 func TestFindEvidenceOffsetsMultipleOccurrences(t *testing.T) {
-	content := "The city of Ornata. The city of Ornata stands tall."
-	evidence := "city of Ornata"
-	fullSentence := "The city of Ornata stands tall."
+	content := "the city of ornata. the city of ornata stands tall."
+	evidence := "city of ornata"
+	fullSentence := "the city of ornata stands tall."
 
 	var buffer bytes.Buffer
 	previousWriter := log.Writer()
@@ -102,9 +102,9 @@ func TestFindEvidenceOffsetsMultipleOccurrences(t *testing.T) {
 }
 
 func TestFindEvidenceOffsetsFallback(t *testing.T) {
-	content := "The city of Ornata stands tall."
-	evidence := "Ornata stands tall"
-	fullSentence := "The city of Ornata stands tall."
+	content := "the city of ornata stands tall."
+	evidence := "ornata stands tall"
+	fullSentence := "the city of ornata stands tall."
 
 	start, end, err := findEvidenceOffsets(content, evidence, fullSentence)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestFindEvidenceOffsetsFallback(t *testing.T) {
 }
 
 func TestFindEvidenceOffsetsNotFound(t *testing.T) {
-	content := "The city of Ornata stands tall."
+	content := "the city of ornata stands tall."
 	evidence := "nonexistent"
 	fullSentence := ""
 
@@ -129,9 +129,13 @@ func TestFindEvidenceOffsetsNotFound(t *testing.T) {
 }
 
 func TestCleanMarkdownEvidenceMatch(t *testing.T) {
+	content := "# **small in number** and _quiet_\n\n![badge](badge.png) [link](https://example.com)"
 	chunk := models.Chunk{
 		ChunkID: "abcdef0123456789",
-		Content: "# **small in number** and _quiet_\n\n![badge](badge.png) [link](https://example.com)",
+		Content: SanitizeText(content),
+	}
+	if chunk.Content != "small in number and quiet badge link" {
+		t.Fatalf("unexpected sanitized content: %q", chunk.Content)
 	}
 	raw := strings.Join([]string{
 		"CLAIMS:",
@@ -148,13 +152,14 @@ func TestCleanMarkdownEvidenceMatch(t *testing.T) {
 }
 
 func TestNormalizeUnicodeEvidenceMatch(t *testing.T) {
+	content := "the \u201cancient\u201d\u00a0word\u2013bearer\u00ads\u200b are known."
 	chunk := models.Chunk{
 		ChunkID: "abcdef0123456789",
-		Content: "The \u201CAncient\u201D\u00A0Word\u2013Bearer\u00ADs\u200B are known.",
+		Content: SanitizeText(content),
 	}
 	raw := strings.Join([]string{
 		"CLAIMS:",
-		"- Ancient Word-Bearers | Ancient Word-Bearers | The \"Ancient\" Word-Bearers are known.",
+		"- \"ancient\" word-bearers | \"ancient\" word-bearers | the \"ancient\" word-bearers are known.",
 	}, "\n")
 
 	claims, err := ParseClaimsOutput(raw, chunk)
@@ -167,9 +172,9 @@ func TestNormalizeUnicodeEvidenceMatch(t *testing.T) {
 }
 
 func FuzzEvidenceMatching(f *testing.F) {
-	seedPlain := "The Beshat are small in number and do not build cities."
-	seedUnicode := "The **Beshat** are \u201Csmall\u201D\u00A0in number\u2014and do not build\u200B cities."
-	seedCorrupt := "The Be\u0301sha\u00ADt are s\u0301mall in num\u0301ber and do not build cities."
+	seedPlain := "the beshat are small in number and do not build cities."
+	seedUnicode := "the **beshat** are \u201csmall\u201d\u00a0in number\u2014and do not build\u200b cities."
+	seedCorrupt := "the be\u0301sha\u00adt are s\u0301mall in num\u0301ber and do not build cities."
 
 	f.Add(seedPlain, seedPlain)
 	f.Add(seedPlain, seedUnicode)
@@ -196,13 +201,13 @@ func FuzzEvidenceMatching(f *testing.F) {
 			t.Fatalf("normalized mutation not in chunk: raw=%q mutated=%q norm_chunk=%q norm_evidence=%q", rawChunk, mutated, cleanChunk, cleanEvidence)
 		}
 
-		start, end, ok := matchEvidence(rawChunk, mutated)
+		start, end, ok := matchEvidence(cleanChunk, cleanEvidence)
 		if !ok {
 			t.Fatalf("match failed: raw=%q mutated=%q norm_chunk=%q norm_evidence=%q", rawChunk, mutated, cleanChunk, cleanEvidence)
 		}
 
 		if start < 0 || end > len(cleanChunk) || start >= end {
-			t.Fatalf("invalid match bounds: %d-%d len=%d mutated=%q", start, end, len(cleanChunk), mutated)
+			t.Fatalf("invalid match bounds: %d-%d len=%d mutated=%q chunk=%q evidence=%q", start, end, len(cleanChunk), mutated, cleanChunk, cleanEvidence)
 		}
 
 		if cleanChunk[start:end] != cleanEvidence {
@@ -332,33 +337,6 @@ func randomReplaceQuotes(input string) string {
 	return builder.String()
 }
 
-func randomAddDiacritics(input string) string {
-	var builder strings.Builder
-	builder.Grow(len(input))
-	for _, r := range input {
-		if unicode.IsLetter(r) && rand.Intn(8) == 0 {
-			builder.WriteRune(r)
-			builder.WriteRune('\u0301')
-			continue
-		}
-		builder.WriteRune(r)
-	}
-	return builder.String()
-}
-
-func randomInsertPunctuation(input string) string {
-	punct := []rune{',', '.', ';', ':'}
-	var builder strings.Builder
-	builder.Grow(len(input))
-	for _, r := range input {
-		builder.WriteRune(r)
-		if unicode.IsLetter(r) && rand.Intn(12) == 0 {
-			builder.WriteRune(punct[rand.Intn(len(punct))])
-		}
-	}
-	return builder.String()
-}
-
 func randomShuffleWhitespace(input string) string {
 	spaces := []rune{' ', '\t', '\n'}
 	var builder strings.Builder
@@ -373,23 +351,11 @@ func randomShuffleWhitespace(input string) string {
 	return builder.String()
 }
 
-func randomDuplicatePunct(input string) string {
-	var builder strings.Builder
-	builder.Grow(len(input))
-	for _, r := range input {
-		builder.WriteRune(r)
-		if unicode.IsPunct(r) && rand.Intn(6) == 0 {
-			builder.WriteRune(r)
-		}
-	}
-	return builder.String()
-}
-
 func TestPhase1FixtureParsing(t *testing.T) {
 	fixtureDir := filepath.Join("..", "testdata", "fixtures")
 	chunk := models.Chunk{
 		ChunkID: "abcdef0123456789",
-		Content: "The city of Ornata stands tall. It was founded in 1204.",
+		Content: SanitizeText("The city of Ornata stands tall. It was founded in 1204."),
 	}
 
 	payload, err := os.ReadFile(filepath.Join(fixtureDir, "phase1_claims.txt"))

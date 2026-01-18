@@ -69,6 +69,28 @@ Properties:
 ./workspace/chunks/<chunk_id>_relations.json
 ```
 
+### 1.4 Deterministic Sanitization Pipeline (v0.4.2 Addendum)
+
+Before chunking, hashing, or evidence validation, lorectl converts the raw document into a sanitized buffer. The sanitized buffer is the canonical input for:
+
+- chunk boundaries and chunk content
+- `chunk_id` hashing
+- Phase 0 prompt input
+- evidence validation and byte-offset search in Phases 1–2
+- claim hashing inputs (`claim_text` + byte offsets)
+
+Sanitization steps (in order):
+
+1. Strip Markdown syntax while preserving visible text (images/links keep label text; heading and emphasis markers removed).
+2. Normalize line endings (`\r\n`/`\r` → `\n`).
+3. Unicode normalize using NFKC.
+4. Remove zero-width and soft-hyphen characters: U+200B, U+200C, U+200D, U+2060, U+00AD.
+5. Normalize punctuation: NBSP → space; en/em dashes → `-`; curly quotes → straight quotes.
+6. Collapse all whitespace runs to a single space.
+7. Lowercase the entire buffer.
+
+Offsets and hashes are computed against the sanitized buffer; there is no back-mapping to raw source offsets.
+
 ---
 
 ## 2. CLI Command Structure
@@ -158,6 +180,7 @@ Extract atomic factual statements explicitly present in the text.
 - No inference
 - No summarization
 - Evidence must be a literal substring
+- Evidence must be a literal substring of the sanitized chunk text (Section 1.4), not the raw file
 - Multi‑fact sentences → split into multiple claims
 
 ### LLM Output (Plaintext)
@@ -1270,7 +1293,8 @@ Instead:
 
 - Phase 1 emits `raw_evidence_string`.
 - Phase 2 emits `raw_relation_evidence_string`.
-- Go MUST compute all offsets using deterministic byte‑search within the chunk buffer.
+- Go MUST compute all offsets using deterministic byte‑search within the sanitized chunk buffer (Section 1.4).
+- Evidence validation uses the same sanitization pipeline before substring checks.
 
 ### NEW REQUIRED FIELDS (Go‑generated)
 

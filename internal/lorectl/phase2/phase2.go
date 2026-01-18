@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"npc_service/internal/lorectl/models"
+	"npc_service/internal/lorectl/phase1"
 )
 
 // OutputError marks malformed Phase 2 outputs.
@@ -163,10 +164,15 @@ func parseRelationLine(line string, chunk models.Chunk) (models.Relation, error)
 	}
 
 	triple := strings.TrimSpace(parts[0])
-	evidence := strings.Trim(strings.TrimSpace(parts[1]), `"`)
+	evidenceRaw := strings.Trim(strings.TrimSpace(parts[1]), `"`)
 
-	if evidence == "" {
+	if evidenceRaw == "" {
 		return models.Relation{}, fmt.Errorf("empty evidence in relation line")
+	}
+
+	evidence := phase1.SanitizeText(evidenceRaw)
+	if evidence == "" {
+		return models.Relation{}, fmt.Errorf("empty evidence after sanitization")
 	}
 
 	tripleParts := strings.Split(triple, "|")
@@ -188,6 +194,19 @@ func parseRelationLine(line string, chunk models.Chunk) (models.Relation, error)
 		return models.Relation{}, fmt.Errorf("empty object in relation line")
 	}
 
+	subject = phase1.SanitizeText(subject)
+	verb = phase1.SanitizeText(verb)
+	object = phase1.SanitizeText(object)
+	if subject == "" {
+		return models.Relation{}, fmt.Errorf("empty subject after sanitization")
+	}
+	if verb == "" {
+		return models.Relation{}, fmt.Errorf("empty verb after sanitization")
+	}
+	if object == "" {
+		return models.Relation{}, fmt.Errorf("empty object after sanitization")
+	}
+
 	offsetStart, offsetEnd, err := findEvidenceOffsets(chunk.Content, evidence)
 	if err != nil {
 		return models.Relation{}, fmt.Errorf("find evidence offsets: %w", err)
@@ -206,17 +225,19 @@ func parseRelationLine(line string, chunk models.Chunk) (models.Relation, error)
 
 // findEvidenceOffsets locates evidence in chunk content
 func findEvidenceOffsets(content, evidence string) (int, int, error) {
-	evidenceIdx := strings.Index(content, evidence)
+	cleanContent := phase1.SanitizeText(content)
+	cleanEvidence := phase1.SanitizeText(evidence)
+	evidenceIdx := strings.Index(cleanContent, cleanEvidence)
 	if evidenceIdx == -1 {
 		return 0, 0, fmt.Errorf("evidence not found in chunk: %s", evidence)
 	}
 
-	if strings.Count(content, evidence) > 1 {
+	if strings.Count(cleanContent, cleanEvidence) > 1 {
 		log.Printf("WARNING: Evidence appears multiple times in chunk; using first occurrence at offset %d", evidenceIdx)
 	}
 
 	offsetStart := evidenceIdx
-	offsetEnd := offsetStart + len(evidence)
+	offsetEnd := offsetStart + len(cleanEvidence)
 	return offsetStart, offsetEnd, nil
 }
 

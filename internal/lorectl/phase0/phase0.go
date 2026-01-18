@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"npc_service/internal/lorectl/models"
+	"npc_service/internal/lorectl/phase1"
 )
 
 // OutputError marks malformed Phase 0 outputs.
@@ -66,7 +67,7 @@ When evaluating eligibility, analyze all sentences inside <document>, not only t
 // RunPhase0 executes Phase 0 on a chunk
 // Spec reference: Section 3 (Phase 0)
 func RunPhase0(ctx context.Context, client LLMClient, chunk models.Chunk) (*models.ChunkMetadata, error) {
-	prompt := fmt.Sprintf(Phase0Prompt, chunk.Content)
+	prompt := fmt.Sprintf(Phase0Prompt, phase1.SanitizeText(chunk.Content))
 
 	raw, err := client.Generate(ctx, prompt)
 	if err != nil {

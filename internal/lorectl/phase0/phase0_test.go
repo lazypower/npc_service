@@ -14,7 +14,7 @@ import (
 func TestParsePhase0OutputValid(t *testing.T) {
 	chunk := models.Chunk{
 		ChunkID:      "abcdef0123456789",
-		Content:      "Hello world.",
+		Content:      "hello world.",
 		OffsetBytes:  10,
 		OffsetTokens: 2,
 		LengthTokens: 3,
@@ -50,7 +50,7 @@ func TestParsePhase0OutputValid(t *testing.T) {
 }
 
 func TestParsePhase0OutputTruncatesReason(t *testing.T) {
-	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: "irrelevant"}
 	longReason := "one two three four five six seven eight nine ten eleven twelve thirteen"
 	raw := strings.Join([]string{
 		"eligible_for_extraction: false",
@@ -83,7 +83,7 @@ func TestParsePhase0OutputTruncatesReason(t *testing.T) {
 }
 
 func TestParsePhase0OutputMalformed(t *testing.T) {
-	chunk := models.Chunk{ChunkID: "abcdef0123456789"}
+	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: "irrelevant"}
 	cases := []struct {
 		name string
 		raw  string
@@ -119,7 +119,7 @@ func TestPhase0FixtureParsing(t *testing.T) {
 	fixtureDir := filepath.Join("..", "testdata", "fixtures")
 	chunk := models.Chunk{
 		ChunkID:      "abcdef0123456789",
-		Content:      "Fixture content.",
+		Content:      "fixture content.",
 		OffsetBytes:  2,
 		OffsetTokens: 1,
 		LengthTokens: 3,

@@ -8,7 +8,7 @@ import (
 )
 
 func TestComputeChunkIDDeterministic(t *testing.T) {
-	content := "hello world"
+	content := "Hello World"
 	expected := "b94d27b9934d3e08"
 
 	id := ComputeChunkID(content)
@@ -70,7 +70,7 @@ func TestChunkDocumentSingleChunk(t *testing.T) {
 		t.Fatalf("expected length tokens %d, got %d", len(chunk.Content)/4, chunk.LengthTokens)
 	}
 
-	if !strings.Contains(chunk.Content, "Small Document") || !strings.Contains(chunk.Content, "single-chunk") {
+	if !strings.Contains(chunk.Content, "small document") || !strings.Contains(chunk.Content, "single-chunk") {
 		t.Fatalf("expected chunk content to contain fixture text")
 	}
 	if chunk.ChunkID != ComputeChunkID(chunk.Content) {
@@ -150,6 +150,13 @@ func TestChunkDocumentUnicodeInput(t *testing.T) {
 	if !strings.Contains(chunk.Content, "こんにちは世界") {
 		t.Fatalf("expected unicode content to be preserved")
 	}
+
+	if !strings.Contains(chunk.Content, "unicode test document") {
+		t.Fatalf("expected heading text to be sanitized")
+	}
+	if strings.Contains(chunk.Content, "# unicode test document") {
+		t.Fatalf("expected markdown heading markers to be removed")
+	}
 	if err := ValidateChunkID(chunk.ChunkID); err != nil {
 		t.Fatalf("invalid chunk ID: %v", err)
 	}
@@ -172,7 +179,7 @@ func TestChunkDocumentSpecialChars(t *testing.T) {
 	if !strings.Contains(string(content), "Trademark") {
 		t.Fatalf("expected fixture content to include Trademark")
 	}
-	if !strings.Contains(chunks[0].Content, "Trademark") {
+	if !strings.Contains(chunks[0].Content, "trademark") {
 		t.Fatalf("expected chunk content to include Trademark")
 	}
 }

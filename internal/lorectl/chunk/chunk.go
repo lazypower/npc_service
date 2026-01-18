@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"npc_service/internal/lorectl/models"
+	"npc_service/internal/lorectl/phase1"
 )
 
 var chunkIDRegex = regexp.MustCompile(`^[0-9a-f]{16}$`)
@@ -23,7 +24,8 @@ func ChunkDocument(path string, maxTokens int) ([]models.Chunk, error) {
 	}
 
 	// Split into chunks (paragraph-based for now)
-	chunks := splitByParagraphs(string(content), maxTokens)
+	sanitized := phase1.SanitizeText(string(content))
+	chunks := splitByParagraphs(sanitized, maxTokens)
 
 	// Assign deterministic IDs
 	result := make([]models.Chunk, len(chunks))
@@ -59,7 +61,8 @@ func ChunkDocument(path string, maxTokens int) ([]models.Chunk, error) {
 // Spec reference: Section 1.2
 // Invariant: sha256(chunk_content)[0:8] → 16 hex chars
 func ComputeChunkID(content string) string {
-	hash := sha256.Sum256([]byte(content))
+	sanitized := phase1.SanitizeText(content)
+	hash := sha256.Sum256([]byte(sanitized))
 	return hex.EncodeToString(hash[:8])
 }
 

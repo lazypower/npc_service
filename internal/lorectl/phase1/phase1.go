@@ -50,6 +50,11 @@ var unicodeStripChars = map[rune]struct{}{
 	'\u00AD': {},
 }
 
+// SanitizeText normalizes text for deterministic hashing and offsets.
+func SanitizeText(input string) string {
+	return normalizeUnicode(input)
+}
+
 var debugEvidenceChecks bool
 
 // SetDebug enables or disables debug logging for evidence validation.
@@ -107,14 +112,13 @@ func CleanMarkdown(input string) string {
 	cleaned = markdownItalicUnderscoreRegex.ReplaceAllString(cleaned, "$1")
 	cleaned = strings.ReplaceAll(cleaned, "*", "")
 	cleaned = strings.ReplaceAll(cleaned, "_", "")
-	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
-	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
-	cleaned = strings.Join(strings.Fields(cleaned), " ")
 	return cleaned
 }
 
 func normalizeUnicode(input string) string {
 	cleaned := CleanMarkdown(input)
+	cleaned = strings.ReplaceAll(cleaned, "\r\n", "\n")
+	cleaned = strings.ReplaceAll(cleaned, "\r", "\n")
 	normalized := norm.NFKC.String(cleaned)
 	var builder strings.Builder
 	builder.Grow(len(normalized))
@@ -142,8 +146,8 @@ func normalizeUnicode(input string) string {
 func normalizeEvidenceInputs(chunk, evidence string) (string, string, string, string) {
 	chunkRaw := chunk
 	evidenceRaw := evidence
-	chunkNorm := normalizeUnicode(chunk)
-	evidenceNorm := normalizeUnicode(evidence)
+	chunkNorm := SanitizeText(chunk)
+	evidenceNorm := SanitizeText(evidence)
 	return chunkRaw, chunkNorm, evidenceRaw, evidenceNorm
 }
 
@@ -231,30 +235,43 @@ func parseClaimLine(line string, chunk models.Chunk) (models.Claim, error) {
 		return models.Claim{}, fmt.Errorf("expected 3 parts, got %d", len(parts))
 	}
 
-	claimText := strings.TrimSpace(parts[0])
-	evidence := strings.TrimSpace(parts[1])
-	fullSentence := strings.TrimSpace(parts[2])
+	claimTextRaw := strings.TrimSpace(parts[0])
+	evidenceRaw := strings.TrimSpace(parts[1])
+	fullSentenceRaw := strings.TrimSpace(parts[2])
 
-	if claimText == "" {
+	if claimTextRaw == "" {
 		return models.Claim{}, fmt.Errorf("empty claim_text in claim line")
 	}
-	if evidence == "" {
+	if evidenceRaw == "" {
 		return models.Claim{}, fmt.Errorf("empty evidence in claim line")
 	}
-	if fullSentence == "" {
+	if fullSentenceRaw == "" {
 		return models.Claim{}, fmt.Errorf("empty full_sentence in claim line")
 	}
 
-	chunkRaw, chunkNorm, evidenceRaw, evidenceNorm := normalizeEvidenceInputs(chunk.Content, evidence)
-	startNorm, endNorm, matched := matchEvidence(chunk.Content, evidence)
+	claimText := SanitizeText(claimTextRaw)
+	evidence := SanitizeText(evidenceRaw)
+	fullSentence := SanitizeText(fullSentenceRaw)
+	if claimText == "" {
+		return models.Claim{}, fmt.Errorf("empty claim_text after sanitization")
+	}
+	if evidence == "" {
+		return models.Claim{}, fmt.Errorf("empty evidence after sanitization")
+	}
+	if fullSentence == "" {
+		return models.Claim{}, fmt.Errorf("empty full_sentence after sanitization")
+	}
+
+	chunkRaw, chunkNorm, evidenceRawNorm, evidenceNorm := normalizeEvidenceInputs(chunk.Content, evidenceRaw)
+	startNorm, endNorm, matched := matchEvidence(chunk.Content, evidenceRaw)
 	if debugEvidenceChecks {
-		log.Printf("Phase 1 evidence check: evidence_raw=%q evidence_norm=%q chunk_raw=%q chunk_norm=%q matched=%t", evidenceRaw, evidenceNorm, chunkRaw, chunkNorm, matched)
+		log.Printf("Phase 1 evidence check: evidence_raw=%q evidence_norm=%q chunk_raw=%q chunk_norm=%q matched=%t", evidenceRawNorm, evidenceNorm, chunkRaw, chunkNorm, matched)
 	}
 	if !matched {
 		if debugEvidenceChecks {
-			log.Printf("Phase 1 evidence mismatch: evidence_raw=%q evidence_norm=%q chunk_raw=%q chunk_norm=%q", evidenceRaw, evidenceNorm, chunkRaw, chunkNorm)
+			log.Printf("Phase 1 evidence mismatch: evidence_raw=%q evidence_norm=%q chunk_raw=%q chunk_norm=%q", evidenceRawNorm, evidenceNorm, chunkRaw, chunkNorm)
 		}
-		return models.Claim{}, fmt.Errorf("evidence not found in chunk: %s", evidence)
+		return models.Claim{}, fmt.Errorf("evidence not found in chunk: %s", evidenceRawNorm)
 	}
 	_ = startNorm
 	_ = endNorm
