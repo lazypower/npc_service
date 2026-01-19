@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -19,19 +20,25 @@ import (
 	"npc_service/internal/lorectl/phase1"
 	"npc_service/internal/lorectl/phase2"
 	"npc_service/internal/lorectl/resume"
+	"npc_service/internal/lorectl/retry"
 	"npc_service/internal/lorectl/workspace"
 )
 
 var (
-	llmBaseURL    string
-	llmModel      string
-	llmAPIKey     string
-	forceFlag     bool
-	configPath    string
-	workspacePath string
-	debugFlag     bool
-	version       = "dev"
-	exitFunc      = os.Exit
+	llmBaseURL                 string
+	llmModel                   string
+	llmAPIKey                  string
+	forceFlag                  bool
+	configPath                 string
+	workspacePath              string
+	debugFlag                  bool
+	retriesEnabledFlag         bool
+	retriesDisabled            bool
+	maxRetriesFlag             int
+	retryBackoffFlag           time.Duration
+	retryBackoffMultiplierFlag float64
+	version                    = "dev"
+	exitFunc                   = os.Exit
 )
 
 func main() {
@@ -117,6 +124,10 @@ func handlePhase2Error(err error) {
 	exitFunc(exitcodes.ExitPhase2Failure)
 }
 
+func retryPhase(cfg config.RetryConfig, phaseName string, fn func() error) error {
+	return retry.RetryPhase(cfg, phaseName, fn)
+}
+
 // loadEffectiveConfig loads configuration with CLI flag precedence
 func loadEffectiveConfig() (*config.Config, error) {
 	cfg, err := config.LoadConfig(configPath)
@@ -126,6 +137,7 @@ func loadEffectiveConfig() (*config.Config, error) {
 
 	// Merge CLI flags (highest precedence)
 	cfg.MergeWithCLI(llmBaseURL, llmModel, llmAPIKey, forceFlag, workspacePath)
+	applyRetryOverrides(cfg)
 	setPhaseDebugging()
 
 	return cfg, nil
@@ -179,6 +191,24 @@ func createLLMClient(cfg *config.Config, phase string) *llm.Client {
 	})
 }
 
+func applyRetryOverrides(cfg *config.Config) {
+	if retriesEnabledFlag {
+		cfg.Retries.Enabled = true
+	}
+	if retriesDisabled {
+		cfg.Retries.Enabled = false
+	}
+	if maxRetriesFlag > 0 {
+		cfg.Retries.MaxAttempts = maxRetriesFlag
+	}
+	if retryBackoffFlag > 0 {
+		cfg.Retries.BackoffInitialMs = int(retryBackoffFlag.Milliseconds())
+	}
+	if retryBackoffMultiplierFlag > 0 {
+		cfg.Retries.BackoffMultiplier = retryBackoffMultiplierFlag
+	}
+}
+
 func setPhaseDebugging() {
 	phase1.SetDebug(debugFlag)
 }
@@ -192,6 +222,11 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&forceFlag, "force", false, "Force reprocessing of existing outputs (overrides config)")
 	rootCmd.PersistentFlags().StringVar(&workspacePath, "workspace", "", "Workspace directory path (overrides config)")
 	rootCmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Log LLM request/response payloads")
+	rootCmd.PersistentFlags().BoolVar(&retriesEnabledFlag, "retries-enabled", false, "Enable retry attempts for phases")
+	rootCmd.PersistentFlags().BoolVar(&retriesDisabled, "no-retries", false, "Disable retry attempts for phases")
+	rootCmd.PersistentFlags().IntVar(&maxRetriesFlag, "max-retries", 0, "Maximum retry attempts per phase (overrides config)")
+	rootCmd.PersistentFlags().DurationVar(&retryBackoffFlag, "retry-backoff", 0, "Initial retry backoff duration (overrides config)")
+	rootCmd.PersistentFlags().Float64Var(&retryBackoffMultiplierFlag, "retry-backoff-multiplier", 0, "Retry backoff multiplier (overrides config)")
 	rootCmd.SetVersionTemplate("lorectl {{.Version}}\n")
 
 	// Add subcommands
@@ -296,9 +331,17 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 		if forceReprocess || status.ShouldRunPhase0() {
 			// Create LLM client for Phase 0
 			client := createLLMClient(cfg, "phase0")
-			meta, err := phase0.RunPhase0(ctx, client, chk)
-			if err != nil {
-				handlePhase0Error(err)
+			var meta *models.ChunkMetadata
+			runErr := retryPhase(cfg.Retries, "phase0", func() error {
+				result, err := phase0.RunPhase0(ctx, client, chk)
+				if err != nil {
+					return err
+				}
+				meta = result
+				return nil
+			})
+			if runErr != nil {
+				handlePhase0Error(runErr)
 			}
 
 			if err := workspace.WriteChunkMetadata(meta); err != nil {
@@ -321,9 +364,17 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 		if forceReprocess || status.ShouldRunPhase1() {
 			// Create LLM client for Phase 1
 			client := createLLMClient(cfg, "phase1")
-			claims, err := phase1.RunPhase1(ctx, client, chk)
-			if err != nil {
-				handlePhase1Error(err)
+			var claims []models.Claim
+			runErr := retryPhase(cfg.Retries, "phase1", func() error {
+				result, err := phase1.RunPhase1(ctx, client, chk)
+				if err != nil {
+					return err
+				}
+				claims = result
+				return nil
+			})
+			if runErr != nil {
+				handlePhase1Error(runErr)
 			}
 
 			if err := workspace.WriteClaims(chk.ChunkID, claims); err != nil {
@@ -352,9 +403,17 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 
 			// Create LLM client for Phase 2
 			client := createLLMClient(cfg, "phase2")
-			relations, err := phase2.RunPhase2(ctx, client, chk, claims)
-			if err != nil {
-				handlePhase2Error(err)
+			var relations []models.Relation
+			runErr := retryPhase(cfg.Retries, "phase2", func() error {
+				result, err := phase2.RunPhase2(ctx, client, chk, claims)
+				if err != nil {
+					return err
+				}
+				relations = result
+				return nil
+			})
+			if runErr != nil {
+				handlePhase2Error(runErr)
 			}
 
 			if err := workspace.WriteRelations(chk.ChunkID, relations); err != nil {
@@ -431,9 +490,17 @@ func runPhase0(path string) error {
 		}
 
 		// Phase 0: Eligibility
-		meta, err := phase0.RunPhase0(ctx, client, chk)
-		if err != nil {
-			handlePhase0Error(err)
+		var meta *models.ChunkMetadata
+		runErr := retryPhase(cfg.Retries, "phase0", func() error {
+			result, err := phase0.RunPhase0(ctx, client, chk)
+			if err != nil {
+				return err
+			}
+			meta = result
+			return nil
+		})
+		if runErr != nil {
+			handlePhase0Error(runErr)
 		}
 
 		if err := workspace.WriteChunkMetadata(meta); err != nil {
@@ -486,9 +553,17 @@ func runPhase1(path string) error {
 			continue
 		}
 
-		claims, err := phase1.RunPhase1(ctx, client, chk)
-		if err != nil {
-			handlePhase1Error(err)
+		var claims []models.Claim
+		runErr := retryPhase(cfg.Retries, "phase1", func() error {
+			result, err := phase1.RunPhase1(ctx, client, chk)
+			if err != nil {
+				return err
+			}
+			claims = result
+			return nil
+		})
+		if runErr != nil {
+			handlePhase1Error(runErr)
 		}
 
 		if err := workspace.WriteClaims(chk.ChunkID, claims); err != nil {
@@ -554,9 +629,17 @@ func runPhase2(path string) error {
 			continue
 		}
 
-		relations, err := phase2.RunPhase2(ctx, client, chk, claims)
-		if err != nil {
-			handlePhase2Error(err)
+		var relations []models.Relation
+		runErr := retryPhase(cfg.Retries, "phase2", func() error {
+			result, err := phase2.RunPhase2(ctx, client, chk, claims)
+			if err != nil {
+				return err
+			}
+			relations = result
+			return nil
+		})
+		if runErr != nil {
+			handlePhase2Error(runErr)
 		}
 
 		if err := workspace.WriteRelations(chk.ChunkID, relations); err != nil {

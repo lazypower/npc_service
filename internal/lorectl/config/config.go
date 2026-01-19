@@ -18,6 +18,15 @@ type Config struct {
 	Phases    PhasesConfig    `mapstructure:"phases"`
 	Chunking  ChunkingConfig  `mapstructure:"chunking"`
 	Workspace WorkspaceConfig `mapstructure:"workspace"`
+	Retries   RetryConfig     `mapstructure:"retries" yaml:"retries"`
+}
+
+// RetryConfig defines retry behavior for phases.
+type RetryConfig struct {
+	Enabled           bool    `mapstructure:"enabled" yaml:"enabled"`
+	MaxAttempts       int     `mapstructure:"max_attempts" yaml:"max_attempts"`
+	BackoffInitialMs  int     `mapstructure:"backoff_initial_ms" yaml:"backoff_initial_ms"`
+	BackoffMultiplier float64 `mapstructure:"backoff_multiplier" yaml:"backoff_multiplier"`
 }
 
 // LLMConfig defines global LLM defaults
@@ -86,6 +95,8 @@ func LoadConfig(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 
+	applyRetryDefaults(&cfg)
+
 	// Validate config
 	if err := validateConfig(&cfg); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
@@ -129,6 +140,25 @@ func setDefaults(v *viper.Viper) {
 	// Workspace defaults
 	v.SetDefault("workspace.path", "./workspace")
 	v.SetDefault("workspace.force", false)
+
+	// Retry defaults
+	v.SetDefault("retries.enabled", false)
+	v.SetDefault("retries.max_attempts", 5)
+	v.SetDefault("retries.backoff_initial_ms", 200)
+	v.SetDefault("retries.backoff_multiplier", 1.5)
+}
+
+// applyRetryDefaults ensures retry defaults are set when missing.
+func applyRetryDefaults(cfg *Config) {
+	if cfg.Retries.MaxAttempts == 0 {
+		cfg.Retries.MaxAttempts = 5
+	}
+	if cfg.Retries.BackoffInitialMs == 0 {
+		cfg.Retries.BackoffInitialMs = 200
+	}
+	if cfg.Retries.BackoffMultiplier == 0 {
+		cfg.Retries.BackoffMultiplier = 1.5
+	}
 }
 
 // validateConfig validates the loaded configuration
@@ -155,6 +185,17 @@ func validateConfig(cfg *Config) error {
 	// Validate workspace config
 	if cfg.Workspace.Path == "" {
 		return fmt.Errorf("workspace.path cannot be empty")
+	}
+
+	// Validate retry config
+	if cfg.Retries.MaxAttempts < 0 {
+		return fmt.Errorf("retries.max_attempts must be non-negative")
+	}
+	if cfg.Retries.BackoffInitialMs < 0 {
+		return fmt.Errorf("retries.backoff_initial_ms must be non-negative")
+	}
+	if cfg.Retries.BackoffMultiplier < 0 {
+		return fmt.Errorf("retries.backoff_multiplier must be non-negative")
 	}
 
 	// Validate phase overrides if present

@@ -38,7 +38,13 @@ func TestConfigIntegration(t *testing.T) {
   model: "local-model"
   temperature: 0.4
 workspace:
-  path: "./local-workspace"`
+  path: "./local-workspace"
+retries:
+  enabled: true
+  max_attempts: 3
+  backoff_initial_ms: 150
+  backoff_multiplier: 2
+`
 
 		if err := os.WriteFile("lorectl.yaml", []byte(localConfig), 0644); err != nil {
 			t.Fatalf("Failed to write local config: %v", err)
@@ -57,6 +63,18 @@ workspace:
 		if cfg.LLM.Temperature != 0.4 {
 			t.Errorf("Expected local temperature 0.4, got %v", cfg.LLM.Temperature)
 		}
+		if cfg.Retries.Enabled != true {
+			t.Errorf("Expected local retries enabled true, got %t", cfg.Retries.Enabled)
+		}
+		if cfg.Retries.MaxAttempts != 3 {
+			t.Errorf("Expected local retries max_attempts 3, got %d", cfg.Retries.MaxAttempts)
+		}
+		if cfg.Retries.BackoffInitialMs != 150 {
+			t.Errorf("Expected local retries backoff_initial_ms 150, got %d", cfg.Retries.BackoffInitialMs)
+		}
+		if cfg.Retries.BackoffMultiplier != 2 {
+			t.Errorf("Expected local retries backoff_multiplier 2, got %v", cfg.Retries.BackoffMultiplier)
+		}
 
 		// Test 3: Create home config - local should take precedence
 		homeConfigDir := filepath.Join(tmpDir, ".config", "lorectl")
@@ -67,7 +85,13 @@ workspace:
 		homeConfig := `llm:
   model: "home-model"
 workspace:
-  path: "./home-workspace"`
+  path: "./home-workspace"
+retries:
+  enabled: false
+  max_attempts: 2
+  backoff_initial_ms: 100
+  backoff_multiplier: 2
+`
 
 		homeConfigPath := filepath.Join(homeConfigDir, "config.yaml")
 		if err := os.WriteFile(homeConfigPath, []byte(homeConfig), 0644); err != nil {
@@ -103,6 +127,18 @@ workspace:
 		if cfg.Workspace.Path != "./home-workspace" {
 			t.Errorf("Expected home workspace path, got %s", cfg.Workspace.Path)
 		}
+		if cfg.Retries.Enabled != false {
+			t.Errorf("Expected home retries enabled false, got %t", cfg.Retries.Enabled)
+		}
+		if cfg.Retries.MaxAttempts != 2 {
+			t.Errorf("Expected home retries max_attempts 2, got %d", cfg.Retries.MaxAttempts)
+		}
+		if cfg.Retries.BackoffInitialMs != 100 {
+			t.Errorf("Expected home retries backoff_initial_ms 100, got %d", cfg.Retries.BackoffInitialMs)
+		}
+		if cfg.Retries.BackoffMultiplier != 2 {
+			t.Errorf("Expected home retries backoff_multiplier 2, got %v", cfg.Retries.BackoffMultiplier)
+		}
 	})
 
 	t.Run("CLIPrecedence", func(t *testing.T) {
@@ -113,7 +149,13 @@ workspace:
   api_key: "config-key"
 workspace:
   path: "./config-workspace"
-  force: false`
+  force: false
+retries:
+  enabled: false
+  max_attempts: 4
+  backoff_initial_ms: 300
+  backoff_multiplier: 2
+`
 
 		if err := os.WriteFile("test.yaml", []byte(configContent), 0644); err != nil {
 			t.Fatalf("Failed to write config: %v", err)
@@ -129,6 +171,15 @@ workspace:
 
 		if cfg.LLM.BaseURL != "http://cli:8080" {
 			t.Errorf("Expected CLI base_url to override, got %s", cfg.LLM.BaseURL)
+		}
+		if cfg.Retries.MaxAttempts != 4 {
+			t.Errorf("Expected retries max_attempts 4, got %d", cfg.Retries.MaxAttempts)
+		}
+		if cfg.Retries.BackoffInitialMs != 300 {
+			t.Errorf("Expected retries backoff_initial_ms 300, got %d", cfg.Retries.BackoffInitialMs)
+		}
+		if cfg.Retries.BackoffMultiplier != 2 {
+			t.Errorf("Expected retries backoff_multiplier 2, got %v", cfg.Retries.BackoffMultiplier)
 		}
 		if cfg.LLM.Model != "cli-model" {
 			t.Errorf("Expected CLI model to override, got %s", cfg.LLM.Model)
@@ -159,7 +210,14 @@ phases:
     base_url: "http://phase1:8080"
     api_key: "phase1-key"
   phase2:
-    model: "phase2-model"`
+    model: "phase2-model"
+
+retries:
+  enabled: true
+  max_attempts: 3
+  backoff_initial_ms: 150
+  backoff_multiplier: 2
+`
 
 		if err := os.WriteFile("phases.yaml", []byte(configContent), 0644); err != nil {
 			t.Fatalf("Failed to write config: %v", err)

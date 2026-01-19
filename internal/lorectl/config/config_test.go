@@ -36,6 +36,15 @@ func TestLoadConfig_Defaults(t *testing.T) {
 	if cfg.Workspace.Force != false {
 		t.Errorf("Expected default force false, got %t", cfg.Workspace.Force)
 	}
+	if cfg.Retries.MaxAttempts != 5 {
+		t.Errorf("Expected default retries max_attempts 5, got %d", cfg.Retries.MaxAttempts)
+	}
+	if cfg.Retries.BackoffInitialMs != 200 {
+		t.Errorf("Expected default retries backoff_initial_ms 200, got %d", cfg.Retries.BackoffInitialMs)
+	}
+	if cfg.Retries.BackoffMultiplier != 1.5 {
+		t.Errorf("Expected default retries backoff_multiplier 1.5, got %v", cfg.Retries.BackoffMultiplier)
+	}
 }
 
 func TestLoadConfig_YAML(t *testing.T) {
@@ -64,6 +73,12 @@ chunking:
 workspace:
   path: "/tmp/test-workspace"
   force: true
+
+retries:
+  enabled: true
+  max_attempts: 3
+  backoff_initial_ms: 150
+  backoff_multiplier: 2
 `
 
 	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
@@ -103,6 +118,18 @@ workspace:
 	if cfg.Workspace.Force != true {
 		t.Errorf("Expected YAML force true, got %t", cfg.Workspace.Force)
 	}
+	if cfg.Retries.Enabled != true {
+		t.Errorf("Expected YAML retries enabled true, got %t", cfg.Retries.Enabled)
+	}
+	if cfg.Retries.MaxAttempts != 3 {
+		t.Errorf("Expected YAML retries max_attempts 3, got %d", cfg.Retries.MaxAttempts)
+	}
+	if cfg.Retries.BackoffInitialMs != 150 {
+		t.Errorf("Expected YAML retries backoff_initial_ms 150, got %d", cfg.Retries.BackoffInitialMs)
+	}
+	if cfg.Retries.BackoffMultiplier != 2 {
+		t.Errorf("Expected YAML retries backoff_multiplier 2, got %v", cfg.Retries.BackoffMultiplier)
+	}
 
 	// Verify phase overrides
 	if cfg.Phases.Phase0 == nil {
@@ -138,13 +165,12 @@ func TestLoadConfig_InvalidYAML(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, "invalid.yaml")
 
-		invalidContent := `llm:
+	invalidContent := `llm:
   base_url: "http://test:8080"
   invalid_field: "should cause error"
   timeout: "invalid-duration"
   temperature: 0.1
 `
-
 
 	if err := os.WriteFile(configPath, []byte(invalidContent), 0644); err != nil {
 		t.Fatalf("Failed to write config file: %v", err)
@@ -173,11 +199,11 @@ func TestGetEffectiveLLMConfig(t *testing.T) {
 			Timeout: 60 * time.Second,
 		},
 		Phases: PhasesConfig{
-		Phase0: &LLMConfig{
-			Model:       "phase0-model",
-			Timeout:     45 * time.Second,
-			Temperature: 0.2,
-		},
+			Phase0: &LLMConfig{
+				Model:       "phase0-model",
+				Timeout:     45 * time.Second,
+				Temperature: 0.2,
+			},
 
 			Phase1: &LLMConfig{
 				BaseURL: "http://phase1:8080",
@@ -241,6 +267,12 @@ func TestComputeHash(t *testing.T) {
 			Path:  "./workspace",
 			Force: false,
 		},
+		Retries: RetryConfig{
+			Enabled:           true,
+			MaxAttempts:       5,
+			BackoffInitialMs:  200,
+			BackoffMultiplier: 1.5,
+		},
 	}
 
 	cfg2 := &Config{
@@ -256,6 +288,12 @@ func TestComputeHash(t *testing.T) {
 		Workspace: WorkspaceConfig{
 			Path:  "./workspace",
 			Force: false,
+		},
+		Retries: RetryConfig{
+			Enabled:           true,
+			MaxAttempts:       5,
+			BackoffInitialMs:  200,
+			BackoffMultiplier: 1.5,
 		},
 	}
 
@@ -273,6 +311,12 @@ func TestComputeHash(t *testing.T) {
 		Workspace: WorkspaceConfig{
 			Path:  "./workspace",
 			Force: false,
+		},
+		Retries: RetryConfig{
+			Enabled:           true,
+			MaxAttempts:       5,
+			BackoffInitialMs:  200,
+			BackoffMultiplier: 1.5,
 		},
 	}
 
@@ -312,6 +356,12 @@ func TestMergeWithCLI(t *testing.T) {
 			Path:  "./config-workspace",
 			Force: false,
 		},
+		Retries: RetryConfig{
+			Enabled:           true,
+			MaxAttempts:       4,
+			BackoffInitialMs:  300,
+			BackoffMultiplier: 2,
+		},
 	}
 
 	// Merge with CLI values
@@ -336,6 +386,15 @@ func TestMergeWithCLI(t *testing.T) {
 	if cfg.Workspace.Path != "./cli-workspace" {
 		t.Errorf("Expected CLI workspace path to override, got %s", cfg.Workspace.Path)
 	}
+	if cfg.Retries.MaxAttempts != 4 {
+		t.Errorf("Expected retries max_attempts 4, got %d", cfg.Retries.MaxAttempts)
+	}
+	if cfg.Retries.BackoffInitialMs != 300 {
+		t.Errorf("Expected retries backoff_initial_ms 300, got %d", cfg.Retries.BackoffInitialMs)
+	}
+	if cfg.Retries.BackoffMultiplier != 2 {
+		t.Errorf("Expected retries backoff_multiplier 2, got %v", cfg.Retries.BackoffMultiplier)
+	}
 }
 
 func TestMergeWithCLI_EmptyValues(t *testing.T) {
@@ -349,6 +408,12 @@ func TestMergeWithCLI_EmptyValues(t *testing.T) {
 		Workspace: WorkspaceConfig{
 			Path:  "./config-workspace",
 			Force: false,
+		},
+		Retries: RetryConfig{
+			Enabled:           true,
+			MaxAttempts:       4,
+			BackoffInitialMs:  300,
+			BackoffMultiplier: 2,
 		},
 	}
 
@@ -374,6 +439,15 @@ func TestMergeWithCLI_EmptyValues(t *testing.T) {
 	if cfg.Workspace.Path != "./config-workspace" {
 		t.Errorf("Expected config workspace path to remain, got %s", cfg.Workspace.Path)
 	}
+	if cfg.Retries.MaxAttempts != 4 {
+		t.Errorf("Expected retries max_attempts 4, got %d", cfg.Retries.MaxAttempts)
+	}
+	if cfg.Retries.BackoffInitialMs != 300 {
+		t.Errorf("Expected retries backoff_initial_ms 300, got %d", cfg.Retries.BackoffInitialMs)
+	}
+	if cfg.Retries.BackoffMultiplier != 2 {
+		t.Errorf("Expected retries backoff_multiplier 2, got %v", cfg.Retries.BackoffMultiplier)
+	}
 }
 
 func TestValidateConfig(t *testing.T) {
@@ -390,6 +464,12 @@ func TestValidateConfig(t *testing.T) {
 		},
 		Workspace: WorkspaceConfig{
 			Path: "./workspace",
+		},
+		Retries: RetryConfig{
+			Enabled:           true,
+			MaxAttempts:       5,
+			BackoffInitialMs:  200,
+			BackoffMultiplier: 1.5,
 		},
 	}
 
@@ -436,6 +516,24 @@ func TestValidateConfig(t *testing.T) {
 			name: "zero max_tokens",
 			modify: func(c *Config) {
 				c.Chunking.MaxTokens = 0
+			},
+		},
+		{
+			name: "negative retries max_attempts",
+			modify: func(c *Config) {
+				c.Retries.MaxAttempts = -1
+			},
+		},
+		{
+			name: "negative retries backoff_initial_ms",
+			modify: func(c *Config) {
+				c.Retries.BackoffInitialMs = -1
+			},
+		},
+		{
+			name: "negative retries backoff_multiplier",
+			modify: func(c *Config) {
+				c.Retries.BackoffMultiplier = -1
 			},
 		},
 		{

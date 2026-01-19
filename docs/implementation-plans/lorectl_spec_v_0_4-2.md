@@ -1671,3 +1671,92 @@ If no configuration file is found and none is provided:
 
 `lorectl` MUST NOT create a configuration file automatically.
 
+---
+
+## Phase Execution Reliability: Automatic Retry Semantics
+
+### Overview
+
+LLMs exhibit nondeterministic failure patterns (API errors, malformed output, partial JSON, hallucinated fields).
+To ensure pipeline stability, each lorectl phase MAY perform automatic retry attempts before failing.
+
+### Behavioral Requirements
+
+#### R1 — Retry Loop Per Phase
+
+Every phase that issues an LLM request MAY retry the phase operation according to configuration.
+A retry consists of re-executing the phase’s LLM call, then re-running the associated parsing logic.
+
+#### R2 — Retry Conditions
+A retry MUST occur when any of the following happen:
+	•	The LLM request fails (transport error, non-200 response, timeout).
+	•	The LLM returns invalid or unparsable output.
+	•	The parser returns an error related to structure, schema mismatch, or missing required fields.
+
+Retries MUST NOT occur for:
+	•	Internal logic errors unrelated to LLM output.
+	•	User misconfiguration (e.g. missing file paths).
+
+#### R3 — Retry Termination Rules
+
+Retrying stops when:
+	1.	A full phase run produces valid parsed output AND passes internal phase validation checks.
+	2.	The configured maximum number of attempts has been reached.
+
+If max attempts are exhausted, the phase MUST fail with a descriptive error including:
+	•	number of attempts
+	•	last known error
+	•	phase name
+
+### Configuration Additions
+
+A new top-level retries block is introduced in the lorectl config schema:
+
+```
+retries:
+  enabled: true                # global enable/disable for retries
+  max_attempts: 5              # default retry count per phase
+  backoff_initial_ms: 200      # initial sleep duration before retrying
+  backoff_multiplier: 1.5      # exponential backoff multiplier
+```
+Rules
+	•	If enabled: false, lorectl performs zero retries and fails immediately.
+	•	max_attempts MUST be ≥ 1.
+	•	Backoff is calculated as:
+
+next_delay = backoff_initial_ms * (backoff_multiplier ^ (attempt - 1))
+
+### CLI Extensions
+
+Lorectl introduces the following flags:
+```
+--retries-enabled                 # override config; enable retry logic
+--no-retries                      # disable retry logic
+--max-retries <N>                 # override max_attempts
+--retry-backoff <duration>        # sets backoff_initial_ms
+```
+Priority order (highest → lowest):
+
+CLI args > config file > default values
+
+## Phase Execution Model (Revised)
+
+Each phase will follow this exact retry execution contract:
+
+for attempt in 1..max_attempts:
+    llm_out = callLLM()
+    if err: retry
+
+    parsed = parse(llm_out)
+    if err: retry
+
+    return success
+
+return phase_failure
+
+This logic applies to:
+	•	Phase 0 (sanitized prompt generation)
+	•	Phase 1 (claim extraction)
+	•	Phase 2 (relation extraction)
+	•	All future phases (unless explicitly exempted)
+

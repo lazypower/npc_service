@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
 	"time"
 )
 
@@ -18,12 +20,12 @@ type LLMClient interface {
 
 // Client represents an LLM backend client
 type Client struct {
-	BaseURL      string
-	Model        string
-	APIKey       string
-	Temperature  float64
-	HTTPClient   *http.Client
-	Debug        bool
+	BaseURL     string
+	Model       string
+	APIKey      string
+	Temperature float64
+	HTTPClient  *http.Client
+	Debug       bool
 }
 
 var _ LLMClient = (*Client)(nil)
@@ -101,7 +103,9 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		log.Printf("LLM request body: %s\n", string(body))
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.BaseURL+"/generate", bytes.NewReader(body))
+	reqCtx, cancel := context.WithCancel(ctx)
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, "POST", c.BaseURL+"/generate", bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("create request: %w", err)
 	}
@@ -111,11 +115,22 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 
+	signalCtx, stopSignal := signal.NotifyContext(reqCtx, os.Interrupt)
+	defer stopSignal()
+	httpReq = httpReq.WithContext(signalCtx)
+	defer cancel()
+
 	resp, err := c.HTTPClient.Do(httpReq)
 	if err != nil {
 		return "", fmt.Errorf("send request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		cancel()
+		_ = signalCtx
+		if resp.Body != nil {
+			resp.Body.Close()
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)

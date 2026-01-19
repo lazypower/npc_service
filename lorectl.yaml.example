@@ -24,3 +24,9 @@ chunking:
 workspace:
   path: "./workspace"
   force: false
+
+retries:
+  enabled: false
+  max_attempts: 5
+  backoff_initial_ms: 200
+  backoff_multiplier: 1.5
