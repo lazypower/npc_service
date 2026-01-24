@@ -1,0 +1,42 @@
+# lorectl configuration example (Phase 10.1)
+
+llm:
+  base_url: http://localhost:11434
+  api_key: ""
+  model: llama3
+  timeout: 60s
+  temperature: 0.0
+
+chunking:
+  max_tokens: 3500
+
+workspace:
+  path: ./workspace
+  force: false
+
+retries:
+  enabled: false
+  max_attempts: 5
+  backoff_initial_ms: 200
+  backoff_multiplier: 1.5
+
+# Phase 10.1: Relation Quality Heuristic
+relation_quality:
+  enabled: true
+  min_relation_yield_ratio: 0.10  # Threshold for RYR (relations/claims)
+  low_yield_retry_attempts: 3     # Max retries on low RYR
+  fallback_model: ""              # Optional fallback model (e.g., "gpt-4")
+  fallback_enabled: false         # Enable fallback model on exhaustion
+
+# Per-phase LLM overrides (optional)
+phases:
+  phase0:
+    model: llama3
+  phase1:
+    model: llama3
+  phase2:
+    model: llama3
+    # Example: Use stronger model for Phase 2
+    # model: gpt-4
+    # base_url: https://api.openai.com/v1
+    # api_key: sk-...

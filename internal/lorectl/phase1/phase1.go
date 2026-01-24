@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"npc_service/internal/lorectl/metadata"
 	"npc_service/internal/lorectl/models"
 
 	"golang.org/x/text/unicode/norm"
@@ -363,4 +364,33 @@ func ValidateClaim(claim models.Claim) error {
 	}
 
 	return nil
+}
+
+// RunPhase1WithMetadata executes Phase 1 with noun hint resolution
+// Phase 10.1: NEW function for dual-pass integration
+func RunPhase1WithMetadata(ctx context.Context, client LLMClient, chunk models.Chunk, chunkMeta *models.ChunkMetadata) ([]models.Claim, error) {
+	// Existing Phase 1 logic (unchanged)
+	prompt := fmt.Sprintf(Phase1Prompt, chunk.Content)
+	raw, err := client.Generate(ctx, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("LLM generate: %w", err)
+	}
+
+	claims, err := ParseClaimsOutput(raw, chunk)
+	if err != nil {
+		return nil, OutputError{Err: fmt.Errorf("parse output: %w", err)}
+	}
+
+	// Phase 10.1: Resolve noun name hint for each claim
+	nounHint := metadata.ResolveNounNameHint(
+		chunkMeta.HeadingPath,
+		chunkMeta.FirstProperNoun,
+		chunkMeta.TopLevelTitle,
+	)
+
+	for i := range claims {
+		claims[i].NounNameHint = nounHint
+	}
+
+	return claims, nil
 }

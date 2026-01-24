@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"npc_service/internal/lorectl/metadata"
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/phase1"
 )
@@ -78,6 +79,40 @@ func RunPhase0(ctx context.Context, client LLMClient, chunk models.Chunk) (*mode
 	if err != nil {
 		return nil, OutputError{Err: fmt.Errorf("parse output: %w", err)}
 	}
+
+	if err := ValidatePhase0Output(meta); err != nil {
+		return nil, OutputError{Err: fmt.Errorf("validate output: %w", err)}
+	}
+
+	return meta, nil
+}
+
+// RunPhase0WithMetadata executes Phase 0 with raw metadata binding
+// Phase 10.1: NEW function for dual-pass integration
+func RunPhase0WithMetadata(ctx context.Context, client LLMClient, chunk models.Chunk, rawMeta *metadata.RawMetadata) (*models.ChunkMetadata, error) {
+	// Existing Phase 0 logic (unchanged)
+	prompt := fmt.Sprintf(Phase0Prompt, phase1.SanitizeText(chunk.Content))
+	raw, err := client.Generate(ctx, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("LLM generate: %w", err)
+	}
+
+	meta, err := ParsePhase0Output(raw, chunk)
+	if err != nil {
+		return nil, OutputError{Err: fmt.Errorf("parse output: %w", err)}
+	}
+
+	// Phase 10.1: Bind raw metadata
+	meta.SanitizedHash = chunk.ChunkID // Chunk ID is sanitized hash
+	meta.RawHash = rawMeta.RawHash
+	meta.FilePath = rawMeta.FilePath
+	meta.HeadingPath = rawMeta.HeadingPath
+	meta.TopLevelTitle = rawMeta.TopLevelTitle
+	meta.FirstProperNoun = rawMeta.FirstProperNoun
+
+	// Optional: Include raw/sanitized text for debugging
+	// meta.RawText = rawMeta.RawText
+	// meta.SanitizedText = chunk.Content
 
 	if err := ValidatePhase0Output(meta); err != nil {
 		return nil, OutputError{Err: fmt.Errorf("validate output: %w", err)}

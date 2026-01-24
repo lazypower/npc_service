@@ -14,11 +14,12 @@ import (
 
 // Config represents the complete lorectl configuration
 type Config struct {
-	LLM       LLMConfig       `mapstructure:"llm"`
-	Phases    PhasesConfig    `mapstructure:"phases"`
-	Chunking  ChunkingConfig  `mapstructure:"chunking"`
-	Workspace WorkspaceConfig `mapstructure:"workspace"`
-	Retries   RetryConfig     `mapstructure:"retries" yaml:"retries"`
+	LLM             LLMConfig             `mapstructure:"llm"`
+	Phases          PhasesConfig          `mapstructure:"phases"`
+	Chunking        ChunkingConfig        `mapstructure:"chunking"`
+	Workspace       WorkspaceConfig       `mapstructure:"workspace"`
+	Retries         RetryConfig           `mapstructure:"retries" yaml:"retries"`
+	RelationQuality RelationQualityConfig `mapstructure:"relation_quality"` // Phase 10.1: NEW
 }
 
 // RetryConfig defines retry behavior for phases.
@@ -27,6 +28,16 @@ type RetryConfig struct {
 	MaxAttempts       int     `mapstructure:"max_attempts" yaml:"max_attempts"`
 	BackoffInitialMs  int     `mapstructure:"backoff_initial_ms" yaml:"backoff_initial_ms"`
 	BackoffMultiplier float64 `mapstructure:"backoff_multiplier" yaml:"backoff_multiplier"`
+}
+
+// RelationQualityConfig defines RYR quality heuristic settings
+// Phase 10.1: NEW
+type RelationQualityConfig struct {
+	Enabled               bool    `mapstructure:"enabled"`
+	MinRelationYieldRatio float64 `mapstructure:"min_relation_yield_ratio"`
+	LowYieldRetryAttempts int     `mapstructure:"low_yield_retry_attempts"`
+	FallbackModel         string  `mapstructure:"fallback_model"`
+	FallbackEnabled       bool    `mapstructure:"fallback_enabled"`
 }
 
 // LLMConfig defines global LLM defaults
@@ -146,6 +157,13 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("retries.max_attempts", 5)
 	v.SetDefault("retries.backoff_initial_ms", 200)
 	v.SetDefault("retries.backoff_multiplier", 1.5)
+
+	// Phase 10.1: Relation quality defaults
+	v.SetDefault("relation_quality.enabled", true)
+	v.SetDefault("relation_quality.min_relation_yield_ratio", 0.10)
+	v.SetDefault("relation_quality.low_yield_retry_attempts", 3)
+	v.SetDefault("relation_quality.fallback_model", "")
+	v.SetDefault("relation_quality.fallback_enabled", false)
 }
 
 // applyRetryDefaults ensures retry defaults are set when missing.
@@ -196,6 +214,14 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Retries.BackoffMultiplier < 0 {
 		return fmt.Errorf("retries.backoff_multiplier must be non-negative")
+	}
+
+	// Phase 10.1: Validate relation quality config
+	if cfg.RelationQuality.MinRelationYieldRatio < 0 || cfg.RelationQuality.MinRelationYieldRatio > 1 {
+		return fmt.Errorf("relation_quality.min_relation_yield_ratio must be between 0 and 1")
+	}
+	if cfg.RelationQuality.LowYieldRetryAttempts < 0 {
+		return fmt.Errorf("relation_quality.low_yield_retry_attempts must be non-negative")
 	}
 
 	// Validate phase overrides if present

@@ -21,6 +21,7 @@ import (
 	"npc_service/internal/lorectl/phase2"
 	"npc_service/internal/lorectl/resume"
 	"npc_service/internal/lorectl/retry"
+	"npc_service/internal/lorectl/ryr"
 	"npc_service/internal/lorectl/workspace"
 )
 
@@ -37,8 +38,13 @@ var (
 	maxRetriesFlag             int
 	retryBackoffFlag           time.Duration
 	retryBackoffMultiplierFlag float64
-	version                    = "dev"
-	exitFunc                   = os.Exit
+	// Phase 10.1: Relation quality flags
+	relationQualityFlag bool
+	minRYRFlag          float64
+	relationRetryFlag   int
+	fallbackModelFlag   string
+	version             = "dev"
+	exitFunc            = os.Exit
 )
 
 func main() {
@@ -138,6 +144,7 @@ func loadEffectiveConfig() (*config.Config, error) {
 	// Merge CLI flags (highest precedence)
 	cfg.MergeWithCLI(llmBaseURL, llmModel, llmAPIKey, forceFlag, workspacePath)
 	applyRetryOverrides(cfg)
+	applyRelationQualityOverrides(cfg) // Phase 10.1: NEW
 	setPhaseDebugging()
 
 	return cfg, nil
@@ -213,6 +220,23 @@ func setPhaseDebugging() {
 	phase1.SetDebug(debugFlag)
 }
 
+// Phase 10.1: Apply relation quality CLI overrides
+func applyRelationQualityOverrides(cfg *config.Config) {
+	if relationQualityFlag {
+		cfg.RelationQuality.Enabled = true
+	}
+	if minRYRFlag > 0 {
+		cfg.RelationQuality.MinRelationYieldRatio = minRYRFlag
+	}
+	if relationRetryFlag > 0 {
+		cfg.RelationQuality.LowYieldRetryAttempts = relationRetryFlag
+	}
+	if fallbackModelFlag != "" {
+		cfg.RelationQuality.FallbackModel = fallbackModelFlag
+		cfg.RelationQuality.FallbackEnabled = true
+	}
+}
+
 func init() {
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&configPath, "config", "", "Configuration file path (default: ./lorectl.yaml or $HOME/.config/lorectl/config.yaml)")
@@ -227,6 +251,13 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&maxRetriesFlag, "max-retries", 0, "Maximum retry attempts per phase (overrides config)")
 	rootCmd.PersistentFlags().DurationVar(&retryBackoffFlag, "retry-backoff", 0, "Initial retry backoff duration (overrides config)")
 	rootCmd.PersistentFlags().Float64Var(&retryBackoffMultiplierFlag, "retry-backoff-multiplier", 0, "Retry backoff multiplier (overrides config)")
+
+	// Phase 10.1: Relation quality flags
+	rootCmd.PersistentFlags().BoolVar(&relationQualityFlag, "relation-quality", true, "Enable relation quality checking (RYR)")
+	rootCmd.PersistentFlags().Float64Var(&minRYRFlag, "min-ryr", 0.10, "Minimum relation yield ratio threshold")
+	rootCmd.PersistentFlags().IntVar(&relationRetryFlag, "relation-retry", 3, "Max retry attempts on low RYR")
+	rootCmd.PersistentFlags().StringVar(&fallbackModelFlag, "fallback-model", "", "Fallback model for low RYR (optional)")
+
 	rootCmd.SetVersionTemplate("lorectl {{.Version}}\n")
 
 	// Add subcommands
@@ -306,14 +337,25 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 		exitFunc(exitcodes.ExitFilesystemError)
 	}
 
-	// Chunk document using config max_tokens
-	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
+	// Phase 10.1: Use dual-pass chunking
+	chunks, rawMeta, err := chunk.ChunkDocumentDualPass(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
 	}
 
+	log.Printf("INFO: [Dual-Pass] Loaded document with %d chunks, extracted metadata: headings=%d, title=%q, proper_noun=%q",
+		len(chunks), len(rawMeta.HeadingPath), rawMeta.TopLevelTitle, rawMeta.FirstProperNoun)
+
 	ctx := context.Background()
+
+	// Phase 10.1: Initialize RYR calculator if enabled
+	var ryrCalc *ryr.Calculator
+	if cfg.RelationQuality.Enabled {
+		ryrCalc = ryr.NewCalculator(cfg.RelationQuality.MinRelationYieldRatio, cfg.RelationQuality.LowYieldRetryAttempts)
+		log.Printf("INFO: [RYR] Relation quality checking enabled (threshold=%.3f, retries=%d)",
+			cfg.RelationQuality.MinRelationYieldRatio, cfg.RelationQuality.LowYieldRetryAttempts)
+	}
 
 	// Use force flag from config (may be overridden by CLI)
 	forceReprocess := cfg.Workspace.Force
@@ -333,7 +375,8 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			client := createLLMClient(cfg, "phase0")
 			var meta *models.ChunkMetadata
 			runErr := retryPhase(cfg.Retries, "phase0", func() error {
-				result, err := phase0.RunPhase0(ctx, client, chk)
+				// Phase 10.1: Use dual-pass Phase 0 with metadata binding
+				result, err := phase0.RunPhase0WithMetadata(ctx, client, chk, rawMeta)
 				if err != nil {
 					return err
 				}
@@ -361,12 +404,21 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			fmt.Printf("  Phase 0: skipped (exists)\n")
 		}
 
+		var chunkMeta *models.ChunkMetadata
 		if forceReprocess || status.ShouldRunPhase1() {
+			// Read chunk metadata for noun hint resolution
+			chunkMeta, err = workspace.ReadChunkMetadata(chk.ChunkID)
+			if err != nil {
+				log.Printf("Error reading chunk metadata: %v\n", err)
+				exitFunc(exitcodes.ExitFilesystemError)
+			}
+
 			// Create LLM client for Phase 1
 			client := createLLMClient(cfg, "phase1")
 			var claims []models.Claim
 			runErr := retryPhase(cfg.Retries, "phase1", func() error {
-				result, err := phase1.RunPhase1(ctx, client, chk)
+				// Phase 10.1: Use Phase 1 with noun hint resolution
+				result, err := phase1.RunPhase1WithMetadata(ctx, client, chk, chunkMeta)
 				if err != nil {
 					return err
 				}
@@ -404,12 +456,31 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			// Create LLM client for Phase 2
 			client := createLLMClient(cfg, "phase2")
 			var relations []models.Relation
+			var ryrMeta *models.RYRMetadata
+
 			runErr := retryPhase(cfg.Retries, "phase2", func() error {
 				result, err := phase2.RunPhase2(ctx, client, chk, claims)
 				if err != nil {
 					return err
 				}
-				relations = result
+
+				// Phase 10.1: Apply RYR checking if enabled
+				if ryrCalc != nil {
+					finalRelations, finalRYRMeta, ryrErr := ryrCalc.RetryPhase2(
+						ctx, client, chk, claims, result,
+						func(ctx context.Context, llmClient ryr.LLMClient, chunk models.Chunk, claims []models.Claim) ([]models.Relation, error) {
+							return phase2.RunPhase2(ctx, llmClient, chunk, claims)
+						},
+					)
+					if ryrErr != nil {
+						return ryrErr
+					}
+					relations = finalRelations
+					ryrMeta = finalRYRMeta
+				} else {
+					relations = result
+				}
+
 				return nil
 			})
 			if runErr != nil {
@@ -421,13 +492,27 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 				exitFunc(exitcodes.ExitFilesystemError)
 			}
 
-			fmt.Printf("  Phase 2: extracted %d relations\n", len(relations))
+			// Phase 10.1: Write RYR metadata if available
+			if ryrMeta != nil {
+				if err := workspace.WriteRYRMetadata(ryrMeta); err != nil {
+					log.Printf("Warning: Failed to write RYR metadata: %v\n", err)
+				}
+			}
+
+			fmt.Printf("  Phase 2: extracted %d relations", len(relations))
+			if ryrMeta != nil {
+				fmt.Printf(" (RYR=%.3f, attempts=%d)", ryrMeta.RYR, ryrMeta.Attempts)
+				if ryrMeta.LowConfidence {
+					fmt.Printf(" [LOW-CONFIDENCE]")
+				}
+			}
+			fmt.Printf("\n")
 		} else {
 			fmt.Printf("  Phase 2: skipped (exists)\n")
 		}
 	}
 
-	fmt.Printf("\nPhase 0-1 complete. Phase 2 will be implemented in future milestones.\n")
+	fmt.Printf("\nPhase 0-2 complete with Phase 10.1 enhancements (dual-pass metadata + RYR quality checking).\n")
 	return nil
 }
 

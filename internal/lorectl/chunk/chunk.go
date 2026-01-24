@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"npc_service/internal/lorectl/metadata"
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/phase1"
 )
@@ -55,6 +56,54 @@ func ChunkDocument(path string, maxTokens int) ([]models.Chunk, error) {
 	}
 
 	return result, nil
+}
+
+// ChunkDocumentDualPass performs dual-pass loading with metadata binding
+// Pass A: Extract raw metadata
+// Pass B: Sanitize, chunk, and bind metadata
+func ChunkDocumentDualPass(path string, maxTokens int) ([]models.Chunk, *metadata.RawMetadata, error) {
+	// Pass A: Raw metadata extraction
+	rawMeta, err := metadata.ExtractRawMetadata(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("extract raw metadata: %w", err)
+	}
+
+	// Pass B: Sanitized chunking (existing logic)
+	sanitized := phase1.SanitizeText(rawMeta.RawText)
+	chunks := splitByParagraphs(sanitized, maxTokens)
+
+	// Compute sanitized hash
+	sanitizedHash := sha256.Sum256([]byte(sanitized))
+	sanitizedHashStr := hex.EncodeToString(sanitizedHash[:])
+	_ = sanitizedHashStr // Will be used in metadata binding
+
+	// Assign deterministic IDs and bind metadata
+	result := make([]models.Chunk, len(chunks))
+	byteOffset := 0
+	tokenOffset := 0
+
+	for i, chunkContent := range chunks {
+		chunkID := ComputeChunkID(chunkContent)
+
+		if !chunkIDRegex.MatchString(chunkID) {
+			return nil, nil, fmt.Errorf("invalid chunk ID format: %s", chunkID)
+		}
+
+		tokenCount := estimateTokens(chunkContent)
+
+		result[i] = models.Chunk{
+			ChunkID:      chunkID,
+			Content:      chunkContent,
+			OffsetBytes:  byteOffset,
+			OffsetTokens: tokenOffset,
+			LengthTokens: tokenCount,
+		}
+
+		byteOffset += len(chunkContent)
+		tokenOffset += tokenCount
+	}
+
+	return result, rawMeta, nil
 }
 
 // ComputeChunkID generates deterministic 64-bit ID
