@@ -17,6 +17,7 @@ import (
 	"npc_service/internal/lorectl/exitcodes"
 	"npc_service/internal/lorectl/llm"
 	"npc_service/internal/lorectl/models"
+	"npc_service/internal/lorectl/paths"
 	"npc_service/internal/lorectl/phase0"
 	"npc_service/internal/lorectl/phase1"
 	"npc_service/internal/lorectl/phase2"
@@ -45,11 +46,20 @@ var (
 	relationRetryFlag   int
 	fallbackModelFlag   string
 	// Phase 10.2: Context window flags
-	contextEnabledFlag bool
-	contextPreFlag     int
-	contextPostFlag    int
-	version            = "dev"
-	exitFunc           = os.Exit
+	contextEnabledFlag   bool
+	contextPreFlag       int
+	contextPostFlag      int
+	version              = "dev"
+	exitFunc             = os.Exit
+	resolveTargets       = paths.ResolveTargets
+	logProgress          = paths.LogProgress
+	loadConfigFunc       = loadEffectiveConfig
+	initWorkspaceFunc    = initWorkspaceWithConfig
+	runChunkForFile      = runChunkFile
+	runExtractionForFile = runExtractionFile
+	runPhase0ForFile     = runPhase0File
+	runPhase1ForFile     = runPhase1File
+	runPhase2ForFile     = runPhase2File
 )
 
 func main() {
@@ -295,26 +305,47 @@ func init() {
 
 // runChunk implements the chunk command
 func runChunk(cmd *cobra.Command, args []string) error {
-	path := args[0]
+	inputPath := args[0]
 
 	// Load configuration
-	cfg, err := loadEffectiveConfig()
+	cfg, err := loadConfigFunc()
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitUsageError)
+		return err
 	}
 
 	// Initialize workspace with config
-	if err := initWorkspaceWithConfig(cfg); err != nil {
+	if err := initWorkspaceFunc(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
+		return err
 	}
 
+	targets, err := resolveTargets(inputPath)
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	for i, target := range targets {
+		logProgress(i+1, len(targets), target)
+		if err := runChunkForFile(target, cfg); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func runChunkFile(path string, cfg *config.Config) error {
 	// Chunk document using config max_tokens
 	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
+		return err
 	}
 
 	// Build manifest entries (IDs + metadata only, NO content)
@@ -338,6 +369,7 @@ func runChunk(cmd *cobra.Command, args []string) error {
 	if err := workspace.WriteDocumentChunks(doc); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
+		return err
 	}
 
 	fmt.Printf("Created %d chunks\n", len(chunks))
@@ -346,26 +378,48 @@ func runChunk(cmd *cobra.Command, args []string) error {
 
 // runExtraction implements the run extraction command
 func runExtraction(cmd *cobra.Command, args []string) error {
-	path := args[0]
+	inputPath := args[0]
 
 	// Load configuration
-	cfg, err := loadEffectiveConfig()
+	cfg, err := loadConfigFunc()
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitUsageError)
+		return err
 	}
 
 	// Initialize workspace with config
-	if err := initWorkspaceWithConfig(cfg); err != nil {
+	if err := initWorkspaceFunc(cfg); err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
+		return err
 	}
 
+	targets, err := resolveTargets(inputPath)
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	for i, target := range targets {
+		logProgress(i+1, len(targets), target)
+		if err := runExtractionForFile(target, cfg); err != nil {
+			return err
+		}
+	}
+
+	fmt.Printf("\nPhase 0-2 complete with Phase 10.1 enhancements (dual-pass metadata + RYR quality checking).\n")
+	return nil
+}
+
+func runExtractionFile(path string, cfg *config.Config) error {
 	// Phase 10.1: Use dual-pass chunking
 	chunks, rawMeta, err := chunk.ChunkDocumentDualPass(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
+		return err
 	}
 
 	log.Printf("INFO: [Dual-Pass] Loaded document with %d chunks, extracted metadata: headings=%d, title=%q, proper_noun=%q",
@@ -392,6 +446,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			log.Printf("Resume check error: %v\n", err)
 			exitFunc(exitcodes.ExitFilesystemError)
+			return err
 		}
 
 		if forceReprocess || status.ShouldRunPhase0() {
@@ -414,6 +469,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			if err := workspace.WriteChunkMetadata(meta); err != nil {
 				log.Printf("Write error: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 
 			fmt.Printf("  Phase 0: eligible=%v, confidence=%d\n", meta.EligibleForExtraction, meta.Confidence)
@@ -435,6 +491,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				log.Printf("Error reading chunk metadata: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 
 			// Create LLM client for Phase 1
@@ -461,6 +518,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			if err := workspace.WriteClaims(chk.ChunkID, claims); err != nil {
 				log.Printf("Write error: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 
 			fmt.Printf("  Phase 1: extracted %d claims\n", len(claims))
@@ -480,6 +538,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				log.Printf("Error reading claims: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 
 			if chunkMeta == nil {
@@ -487,6 +546,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 				if err != nil {
 					log.Printf("Error reading chunk metadata: %v\n", err)
 					exitFunc(exitcodes.ExitFilesystemError)
+					return err
 				}
 			}
 
@@ -533,6 +593,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			if err := workspace.WriteRelations(chk.ChunkID, relations); err != nil {
 				log.Printf("Write error: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 
 			// Phase 10.1: Write RYR metadata if available
@@ -555,49 +616,69 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	fmt.Printf("\nPhase 0-2 complete with Phase 10.1 enhancements (dual-pass metadata + RYR quality checking).\n")
 	return nil
 }
 
 // runPhase implements the run phase command
 func runPhase(cmd *cobra.Command, args []string) error {
 	phase := args[0]
-	path := args[1]
+	inputPath := args[1]
 
+	var phaseRunner func(string, *config.Config) error
 	switch phase {
 	case "0":
-		return runPhase0(path)
+		phaseRunner = runPhase0ForFile
 	case "1":
-		return runPhase1(path)
+		phaseRunner = runPhase1ForFile
 	case "2":
-		return runPhase2(path)
+		phaseRunner = runPhase2ForFile
 	default:
 		fmt.Printf("Invalid phase: %s (must be 0, 1, or 2)\n", phase)
 		exitFunc(exitcodes.ExitUsageError)
+		return nil
 	}
+
+	// Load configuration
+	cfg, err := loadConfigFunc()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceFunc(cfg); err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	targets, err := resolveTargets(inputPath)
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	for i, target := range targets {
+		logProgress(i+1, len(targets), target)
+		if err := phaseRunner(target, cfg); err != nil {
+			return err
+		}
+	}
+
+	fmt.Printf("\nPhase %s complete.\n", phase)
 	return nil
 }
 
 // runPhase0 runs only Phase 0 on a document
-func runPhase0(path string) error {
-	// Load configuration
-	cfg, err := loadEffectiveConfig()
-	if err != nil {
-		log.Printf("Error: %v\n", err)
-		exitFunc(exitcodes.ExitUsageError)
-	}
-
-	// Initialize workspace with config
-	if err := initWorkspaceWithConfig(cfg); err != nil {
-		log.Printf("Error: %v\n", err)
-		exitFunc(exitcodes.ExitFilesystemError)
-	}
-
+func runPhase0File(path string, cfg *config.Config) error {
 	// Chunk document using config max_tokens
 	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
+		return err
 	}
 
 	// Create LLM client for Phase 0
@@ -634,36 +715,24 @@ func runPhase0(path string) error {
 		if err := workspace.WriteChunkMetadata(meta); err != nil {
 			log.Printf("Write error: %v\n", err)
 			exitFunc(exitcodes.ExitFilesystemError)
+			return err
 		}
 
 		fmt.Printf("  Phase 0: eligible=%v, confidence=%d, reason=%s\n",
 			meta.EligibleForExtraction, meta.Confidence, meta.Reason)
 	}
 
-	fmt.Printf("\nPhase 0 complete.\n")
 	return nil
 }
 
 // runPhase1 runs only Phase 1 on a document
-func runPhase1(path string) error {
-	// Load configuration
-	cfg, err := loadEffectiveConfig()
-	if err != nil {
-		log.Printf("Error: %v\n", err)
-		exitFunc(exitcodes.ExitUsageError)
-	}
-
-	// Initialize workspace with config
-	if err := initWorkspaceWithConfig(cfg); err != nil {
-		log.Printf("Error: %v\n", err)
-		exitFunc(exitcodes.ExitFilesystemError)
-	}
-
+func runPhase1File(path string, cfg *config.Config) error {
 	// Chunk document using config max_tokens
 	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
+		return err
 	}
 
 	// Create LLM client for Phase 1
@@ -687,6 +756,7 @@ func runPhase1(path string) error {
 			if err != nil {
 				log.Printf("Error reading chunk metadata: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 		}
 
@@ -710,34 +780,22 @@ func runPhase1(path string) error {
 		if err := workspace.WriteClaims(chk.ChunkID, claims); err != nil {
 			log.Printf("Write error: %v\n", err)
 			exitFunc(exitcodes.ExitFilesystemError)
+			return err
 		}
 
 		fmt.Printf("  Phase 1: extracted %d claims\n", len(claims))
 	}
 
-	fmt.Printf("\nPhase 1 complete.\n")
 	return nil
 }
 
-func runPhase2(path string) error {
-	// Load configuration
-	cfg, err := loadEffectiveConfig()
-	if err != nil {
-		log.Printf("Error: %v\n", err)
-		exitFunc(exitcodes.ExitUsageError)
-	}
-
-	// Initialize workspace with config
-	if err := initWorkspaceWithConfig(cfg); err != nil {
-		log.Printf("Error: %v\n", err)
-		exitFunc(exitcodes.ExitFilesystemError)
-	}
-
+func runPhase2File(path string, cfg *config.Config) error {
 	// Chunk document using config max_tokens
 	chunks, err := chunk.ChunkDocument(path, cfg.Chunking.MaxTokens)
 	if err != nil {
 		log.Printf("Error: %v\n", err)
 		exitFunc(exitcodes.ExitChunkingFailure)
+		return err
 	}
 
 	// Create LLM client for Phase 2
@@ -759,6 +817,7 @@ func runPhase2(path string) error {
 		if err != nil {
 			log.Printf("Error reading claims: %v\n", err)
 			exitFunc(exitcodes.ExitFilesystemError)
+			return err
 		}
 
 		if len(claims) == 0 {
@@ -776,6 +835,7 @@ func runPhase2(path string) error {
 			if err != nil {
 				log.Printf("Error reading chunk metadata: %v\n", err)
 				exitFunc(exitcodes.ExitFilesystemError)
+				return err
 			}
 		}
 
@@ -800,13 +860,13 @@ func runPhase2(path string) error {
 		if err := workspace.WriteRelations(chk.ChunkID, relations); err != nil {
 			log.Printf("Write error: %v\n", err)
 			exitFunc(exitcodes.ExitFilesystemError)
+			return err
 		}
 
 		fmt.Printf("  Phase 2: extracted %d relations\n", len(relations))
 
 	}
 
-	fmt.Printf("\nPhase 2 complete.\n")
 	return nil
 }
 

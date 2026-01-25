@@ -24,6 +24,12 @@ Run the pipeline (phases 0 → 2):
 just lorectl-run run extraction world.md
 ```
 
+To run the same pipeline on a directory, pass a folder path instead. lorectl walks directories recursively, processes only `.md`/`.txt` files, skips hidden paths, and runs files in lexicographic order:
+
+```
+just lorectl-run run extraction ./docs
+```
+
 You should see per-chunk progress logs, including Phase 0 eligibility and Phase 1/2 counts.
 
 ## 3. Inspect outputs

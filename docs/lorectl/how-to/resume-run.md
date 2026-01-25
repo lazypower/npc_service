@@ -7,6 +7,13 @@ Use `lorectl resume` to pick up a partially completed run using the workspace ar
 just lorectl-run resume world.md
 ```
 
+## Resume a directory
+Directory paths follow the same recursion and filtering rules as other commands.
+
+```
+just lorectl-run resume ./docs
+```
+
 The resume logic checks artifacts in order:
 1. Phase 0 metadata (`<chunk_id>.json`)
 2. Phase 1 claims (`<chunk_id>_claims.json`)

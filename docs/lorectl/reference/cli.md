@@ -17,6 +17,22 @@ Run a single phase:
 ### `lorectl resume <path>`
 Resume a previously started extraction run using workspace artifacts.
 
+## Path Inputs
+All commands that accept `<path>` support files or directories. Directory inputs are handled with deterministic rules so multi-file runs are stable.
+
+- Directories are walked recursively.
+- Only `.md` and `.txt` files are processed (case-insensitive).
+- Hidden files and directories (name starts with `.`) are skipped.
+- Targets are sorted lexicographically before processing.
+- lorectl exits with a usage error if a directory contains no eligible files.
+
+Examples:
+```
+lorectl run extraction ./docs
+lorectl run phase 1 ./notes
+lorectl chunk ./worldbuilding
+```
+
 ## Global Flags
 - `--config` Configuration file path (default `./lorectl.yaml` or `~/.config/lorectl/config.yaml`)
 - `--llm-url` LLM API base URL (default `http://localhost:11434`)
