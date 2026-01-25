@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	contextwindow "npc_service/internal/lorectl/context"
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/phase1"
 )
@@ -23,7 +24,7 @@ func TestParseRelationsOutputValid(t *testing.T) {
 		"ornata | stands | tall || \"ornata stands tall\"",
 	}, "\n")
 
-	relations, err := ParseRelationsOutput(raw, chunk)
+	relations, err := ParseRelationsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse relations: %v", err)
 	}
@@ -36,7 +37,7 @@ func TestParseRelationsOutputZero(t *testing.T) {
 	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: phase1.SanitizeText("irrelevant")}
 	raw := "RELATIONS:\n"
 
-	relations, err := ParseRelationsOutput(raw, chunk)
+	relations, err := ParseRelationsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse relations: %v", err)
 	}
@@ -59,7 +60,7 @@ func TestParseRelationsOutputMalformed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ParseRelationsOutput(tc.raw, chunk); err == nil {
+			if _, err := ParseRelationsOutput(tc.raw, chunk, nil, contextwindow.Config{Enabled: false}); err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
@@ -141,7 +142,7 @@ func TestPhase2FixtureParsing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	relations, err := ParseRelationsOutput(string(payload), chunk)
+	relations, err := ParseRelationsOutput(string(payload), chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse fixture: %v", err)
 	}
@@ -153,7 +154,7 @@ func TestPhase2FixtureParsing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	relations, err = ParseRelationsOutput(string(payload), chunk)
+	relations, err = ParseRelationsOutput(string(payload), chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse fixture zero: %v", err)
 	}
@@ -165,7 +166,7 @@ func TestPhase2FixtureParsing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	if _, err := ParseRelationsOutput(string(payload), chunk); err == nil {
+	if _, err := ParseRelationsOutput(string(payload), chunk, nil, contextwindow.Config{Enabled: false}); err == nil {
 		t.Fatalf("expected malformed fixture to fail")
 	}
 }

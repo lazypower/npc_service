@@ -13,6 +13,7 @@ import (
 
 	"npc_service/internal/lorectl/chunk"
 	"npc_service/internal/lorectl/config"
+	contextwindow "npc_service/internal/lorectl/context"
 	"npc_service/internal/lorectl/exitcodes"
 	"npc_service/internal/lorectl/llm"
 	"npc_service/internal/lorectl/models"
@@ -43,8 +44,12 @@ var (
 	minRYRFlag          float64
 	relationRetryFlag   int
 	fallbackModelFlag   string
-	version             = "dev"
-	exitFunc            = os.Exit
+	// Phase 10.2: Context window flags
+	contextEnabledFlag bool
+	contextPreFlag     int
+	contextPostFlag    int
+	version            = "dev"
+	exitFunc           = os.Exit
 )
 
 func main() {
@@ -145,6 +150,7 @@ func loadEffectiveConfig() (*config.Config, error) {
 	cfg.MergeWithCLI(llmBaseURL, llmModel, llmAPIKey, forceFlag, workspacePath)
 	applyRetryOverrides(cfg)
 	applyRelationQualityOverrides(cfg) // Phase 10.1: NEW
+	applyContextOverrides(cfg)         // Phase 10.2: NEW
 	setPhaseDebugging()
 
 	return cfg, nil
@@ -237,6 +243,19 @@ func applyRelationQualityOverrides(cfg *config.Config) {
 	}
 }
 
+// Phase 10.2: Apply context window CLI overrides
+func applyContextOverrides(cfg *config.Config) {
+	if flag := rootCmd.PersistentFlags().Lookup("context"); flag != nil && flag.Changed {
+		cfg.Context.Enabled = contextEnabledFlag
+	}
+	if flag := rootCmd.PersistentFlags().Lookup("context-pre"); flag != nil && flag.Changed {
+		cfg.Context.PreBytes = contextPreFlag
+	}
+	if flag := rootCmd.PersistentFlags().Lookup("context-post"); flag != nil && flag.Changed {
+		cfg.Context.PostBytes = contextPostFlag
+	}
+}
+
 func init() {
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&configPath, "config", "", "Configuration file path (default: ./lorectl.yaml or $HOME/.config/lorectl/config.yaml)")
@@ -257,6 +276,11 @@ func init() {
 	rootCmd.PersistentFlags().Float64Var(&minRYRFlag, "min-ryr", 0.10, "Minimum relation yield ratio threshold")
 	rootCmd.PersistentFlags().IntVar(&relationRetryFlag, "relation-retry", 3, "Max retry attempts on low RYR")
 	rootCmd.PersistentFlags().StringVar(&fallbackModelFlag, "fallback-model", "", "Fallback model for low RYR (optional)")
+
+	// Phase 10.2: Context window flags
+	rootCmd.PersistentFlags().BoolVar(&contextEnabledFlag, "context", true, "Enable context window extraction")
+	rootCmd.PersistentFlags().IntVar(&contextPreFlag, "context-pre", 80, "Context window pre-bytes")
+	rootCmd.PersistentFlags().IntVar(&contextPostFlag, "context-post", 80, "Context window post-bytes")
 
 	rootCmd.SetVersionTemplate("lorectl {{.Version}}\n")
 
@@ -418,7 +442,12 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 			var claims []models.Claim
 			runErr := retryPhase(cfg.Retries, "phase1", func() error {
 				// Phase 10.1: Use Phase 1 with noun hint resolution
-				result, err := phase1.RunPhase1WithMetadata(ctx, client, chk, chunkMeta)
+				// Phase 10.2: Pass context config for context window extraction
+				result, err := phase1.RunPhase1WithMetadata(ctx, client, chk, chunkMeta, contextwindow.Config{
+					Enabled:   cfg.Context.Enabled,
+					PreBytes:  cfg.Context.PreBytes,
+					PostBytes: cfg.Context.PostBytes,
+				})
 				if err != nil {
 					return err
 				}
@@ -453,13 +482,27 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 				exitFunc(exitcodes.ExitFilesystemError)
 			}
 
+			if chunkMeta == nil {
+				chunkMeta, err = workspace.ReadChunkMetadata(chk.ChunkID)
+				if err != nil {
+					log.Printf("Error reading chunk metadata: %v\n", err)
+					exitFunc(exitcodes.ExitFilesystemError)
+				}
+			}
+
 			// Create LLM client for Phase 2
 			client := createLLMClient(cfg, "phase2")
 			var relations []models.Relation
 			var ryrMeta *models.RYRMetadata
 
 			runErr := retryPhase(cfg.Retries, "phase2", func() error {
-				result, err := phase2.RunPhase2(ctx, client, chk, claims)
+				// Phase 10.2: Pass context config for context window extraction
+				contextCfg := contextwindow.Config{
+					Enabled:   cfg.Context.Enabled,
+					PreBytes:  cfg.Context.PreBytes,
+					PostBytes: cfg.Context.PostBytes,
+				}
+				result, err := phase2.RunPhase2(ctx, client, chk, claims, chunkMeta, contextCfg)
 				if err != nil {
 					return err
 				}
@@ -469,7 +512,7 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 					finalRelations, finalRYRMeta, ryrErr := ryrCalc.RetryPhase2(
 						ctx, client, chk, claims, result,
 						func(ctx context.Context, llmClient ryr.LLMClient, chunk models.Chunk, claims []models.Claim) ([]models.Relation, error) {
-							return phase2.RunPhase2(ctx, llmClient, chunk, claims)
+							return phase2.RunPhase2(ctx, llmClient, chunk, claims, chunkMeta, contextCfg)
 						},
 					)
 					if ryrErr != nil {
@@ -638,9 +681,22 @@ func runPhase1(path string) error {
 			continue
 		}
 
+		var chunkMeta *models.ChunkMetadata
+		if workspace.ChunkExists(chk.ChunkID) {
+			chunkMeta, err = workspace.ReadChunkMetadata(chk.ChunkID)
+			if err != nil {
+				log.Printf("Error reading chunk metadata: %v\n", err)
+				exitFunc(exitcodes.ExitFilesystemError)
+			}
+		}
+
 		var claims []models.Claim
 		runErr := retryPhase(cfg.Retries, "phase1", func() error {
-			result, err := phase1.RunPhase1(ctx, client, chk)
+			result, err := phase1.RunPhase1WithMetadata(ctx, client, chk, chunkMeta, contextwindow.Config{
+				Enabled:   cfg.Context.Enabled,
+				PreBytes:  cfg.Context.PreBytes,
+				PostBytes: cfg.Context.PostBytes,
+			})
 			if err != nil {
 				return err
 			}
@@ -714,9 +770,23 @@ func runPhase2(path string) error {
 			continue
 		}
 
+		var chunkMeta *models.ChunkMetadata
+		if workspace.ChunkExists(chk.ChunkID) {
+			chunkMeta, err = workspace.ReadChunkMetadata(chk.ChunkID)
+			if err != nil {
+				log.Printf("Error reading chunk metadata: %v\n", err)
+				exitFunc(exitcodes.ExitFilesystemError)
+			}
+		}
+
 		var relations []models.Relation
 		runErr := retryPhase(cfg.Retries, "phase2", func() error {
-			result, err := phase2.RunPhase2(ctx, client, chk, claims)
+			contextCfg := contextwindow.Config{
+				Enabled:   cfg.Context.Enabled,
+				PreBytes:  cfg.Context.PreBytes,
+				PostBytes: cfg.Context.PostBytes,
+			}
+			result, err := phase2.RunPhase2(ctx, client, chk, claims, chunkMeta, contextCfg)
 			if err != nil {
 				return err
 			}

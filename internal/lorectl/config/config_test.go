@@ -450,6 +450,54 @@ func TestMergeWithCLI_EmptyValues(t *testing.T) {
 	}
 }
 
+func TestComputeHash_ContextChange(t *testing.T) {
+	cfg1 := &Config{
+		LLM: LLMConfig{
+			BaseURL:     "http://test:8080",
+			Model:       "test-model",
+			Timeout:     60 * time.Second,
+			Temperature: 0.3,
+		},
+		Chunking: ChunkingConfig{
+			MaxTokens: 3500,
+		},
+		Workspace: WorkspaceConfig{
+			Path:  "./workspace",
+			Force: false,
+		},
+		Context: ContextConfig{
+			Enabled:   true,
+			PreBytes:  80,
+			PostBytes: 80,
+		},
+	}
+
+	cfg2 := &Config{
+		LLM: LLMConfig{
+			BaseURL:     "http://test:8080",
+			Model:       "test-model",
+			Timeout:     60 * time.Second,
+			Temperature: 0.3,
+		},
+		Chunking: ChunkingConfig{
+			MaxTokens: 3500,
+		},
+		Workspace: WorkspaceConfig{
+			Path:  "./workspace",
+			Force: false,
+		},
+		Context: ContextConfig{
+			Enabled:   true,
+			PreBytes:  120,
+			PostBytes: 80,
+		},
+	}
+
+	if cfg1.ComputeHash() == cfg2.ComputeHash() {
+		t.Error("expected context configuration to affect config hash")
+	}
+}
+
 func TestValidateConfig(t *testing.T) {
 	// Valid config
 	validCfg := &Config{

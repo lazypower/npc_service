@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"npc_service/internal/lorectl/chunk"
+	contextwindow "npc_service/internal/lorectl/context"
 	"npc_service/internal/lorectl/llm"
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/phase0"
@@ -73,7 +74,7 @@ func TestEndToEndExtraction(t *testing.T) {
 			continue
 		}
 
-		relations, err := phase2.RunPhase2(ctx, client, chk, claims)
+		relations, err := phase2.RunPhase2(ctx, client, chk, claims, nil, contextwindow.Config{Enabled: false})
 		if err != nil {
 			t.Fatalf("phase2: %v", err)
 		}

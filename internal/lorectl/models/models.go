@@ -13,7 +13,7 @@ type Chunk struct {
 // Spec reference: Section 13.1, 14.1
 // Phase 10.1: Extended with dual-pass metadata fields
 type ChunkMetadata struct {
-	SchemaVersion         string `json:"schema_version"` // MUST be "0.4.1"
+	SchemaVersion         string `json:"schema_version"` // MUST be "0.4.2"
 	ChunkID               string `json:"chunk_id"`
 	EligibleForExtraction bool   `json:"eligible_for_extraction"`
 	Reason                string `json:"reason"`
@@ -52,6 +52,9 @@ type Claim struct {
 	OffsetEndBytes   int    `json:"offset_end_bytes"`
 	FullSentence     string `json:"full_sentence"`
 	NounNameHint     string `json:"noun_name_hint"`
+
+	// Phase 10.2: Context window for human interpretability
+	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
 }
 
 // RelationsArray represents Phase 2 output (<chunk_id>_relations.json)
@@ -72,6 +75,9 @@ type Relation struct {
 	Evidence         string `json:"evidence"`
 	OffsetStartBytes int    `json:"offset_start_bytes"`
 	OffsetEndBytes   int    `json:"offset_end_bytes"`
+
+	// Phase 10.2: Context window for human interpretability
+	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
 }
 
 // DocumentChunks represents file.chunks.json (MANIFEST ONLY)
@@ -146,6 +152,6 @@ type RYRMetadata struct {
 
 // Constants
 const (
-	SchemaVersion    = "0.4.1" // Phase 10.1: Updated schema version
+	SchemaVersion    = "0.4.2" // Phase 10.2: Context windows
 	DefaultChunkSize = 3500    // tokens
 )

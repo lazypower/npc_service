@@ -13,6 +13,7 @@ Welcome to the lorectl CLI documentation. Use these guides based on what you nee
 ## How-to Guides
 - [Resume a run](how-to/resume-run.md)
 - [Use a custom LLM endpoint](how-to/custom-llm.md)
+- [Debug relation quality and context windows](how-to/debug-relation-quality-and-context.md)
 
 ## Reference
 - [CLI reference](reference/cli.md)
