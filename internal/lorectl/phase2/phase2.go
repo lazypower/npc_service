@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	contextwindow "npc_service/internal/lorectl/context"
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/phase1"
 )
@@ -76,7 +77,8 @@ EVIDENCE:
 
 // RunPhase2 executes Phase 2 on a chunk's claims
 // Spec reference: Section 3 (Phase 2)
-func RunPhase2(ctx context.Context, client LLMClient, chunk models.Chunk, claims []models.Claim) ([]models.Relation, error) {
+// Phase 10.2: Extended with context window extraction
+func RunPhase2(ctx context.Context, client LLMClient, chunk models.Chunk, claims []models.Claim, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) ([]models.Relation, error) {
 	claimsSection := buildClaimsSection(claims)
 	evidenceSection := buildEvidenceSection(claims)
 
@@ -87,7 +89,7 @@ func RunPhase2(ctx context.Context, client LLMClient, chunk models.Chunk, claims
 		return nil, fmt.Errorf("LLM generate: %w", err)
 	}
 
-	relations, err := ParseRelationsOutput(raw, chunk)
+	relations, err := ParseRelationsOutput(raw, chunk, chunkMeta, contextCfg)
 	if err != nil {
 		return nil, OutputError{Err: fmt.Errorf("parse output: %w", err)}
 	}
@@ -98,6 +100,12 @@ func RunPhase2(ctx context.Context, client LLMClient, chunk models.Chunk, claims
 	}
 
 	return relations, nil
+}
+
+// RunPhase2Legacy executes Phase 2 without context windows (backward compatibility)
+func RunPhase2Legacy(ctx context.Context, client LLMClient, chunk models.Chunk, claims []models.Claim) ([]models.Relation, error) {
+	// Call new function with nil metadata and disabled context
+	return RunPhase2(ctx, client, chunk, claims, nil, contextwindow.Config{Enabled: false})
 }
 
 // buildClaimsSection formats claims for LLM prompt
@@ -120,7 +128,7 @@ func buildEvidenceSection(claims []models.Claim) string {
 
 // ParseRelationsOutput parses Phase 2 LLM output
 // Spec reference: Section 3 (Phase 2)
-func ParseRelationsOutput(raw string, chunk models.Chunk) ([]models.Relation, error) {
+func ParseRelationsOutput(raw string, chunk models.Chunk, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) ([]models.Relation, error) {
 	lines := strings.Split(raw, "\n")
 
 	relationsStart := -1
@@ -145,7 +153,7 @@ func ParseRelationsOutput(raw string, chunk models.Chunk) ([]models.Relation, er
 			break
 		}
 
-		relation, err := parseRelationLine(line, chunk)
+		relation, err := parseRelationLine(line, chunk, chunkMeta, contextCfg)
 		if err != nil {
 			return nil, fmt.Errorf("parse relation line: %w", err)
 		}
@@ -157,7 +165,7 @@ func ParseRelationsOutput(raw string, chunk models.Chunk) ([]models.Relation, er
 
 // parseRelationLine parses a single relation line
 // Format: <subject> | <verb> | <object> || "<evidence>"
-func parseRelationLine(line string, chunk models.Chunk) (models.Relation, error) {
+func parseRelationLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) (models.Relation, error) {
 	parts := strings.Split(line, "||")
 	if len(parts) != 2 {
 		return models.Relation{}, fmt.Errorf("expected 2 parts (triple || evidence), got %d", len(parts))
@@ -212,6 +220,17 @@ func parseRelationLine(line string, chunk models.Chunk) (models.Relation, error)
 		return models.Relation{}, fmt.Errorf("find evidence offsets: %w", err)
 	}
 
+	// Phase 10.2: Extract context window from raw_text
+	var contextWindow string
+	if chunkMeta != nil && chunkMeta.RawText != "" {
+		contextWindow = contextwindow.ExtractWindowSafe(
+			chunkMeta.RawText,
+			offsetStart,
+			offsetEnd,
+			contextCfg,
+		)
+	}
+
 	return models.Relation{
 		ChunkID:          chunk.ChunkID,
 		Subject:          subject,
@@ -220,6 +239,7 @@ func parseRelationLine(line string, chunk models.Chunk) (models.Relation, error)
 		Evidence:         evidence,
 		OffsetStartBytes: offsetStart,
 		OffsetEndBytes:   offsetEnd,
+		ContextWindow:    contextWindow, // Phase 10.2: NEW
 	}, nil
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	contextwindow "npc_service/internal/lorectl/context"
 	"npc_service/internal/lorectl/models"
 )
 
@@ -27,7 +28,7 @@ func TestParseClaimsOutputValid(t *testing.T) {
 		"- ornata was founded in 1204 | founded in 1204 | it was founded in 1204.",
 	}, "\n")
 
-	claims, err := ParseClaimsOutput(raw, chunk)
+	claims, err := ParseClaimsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse claims: %v", err)
 	}
@@ -43,7 +44,7 @@ func TestParseClaimsOutputZeroClaims(t *testing.T) {
 	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: SanitizeText("irrelevant")}
 	raw := "CLAIMS:\n"
 
-	claims, err := ParseClaimsOutput(raw, chunk)
+	claims, err := ParseClaimsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse claims: %v", err)
 	}
@@ -67,7 +68,7 @@ func TestParseClaimsOutputMalformed(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ParseClaimsOutput(tc.raw, chunk); err == nil {
+			if _, err := ParseClaimsOutput(tc.raw, chunk, nil, contextwindow.Config{Enabled: false}); err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
@@ -142,7 +143,7 @@ func TestCleanMarkdownEvidenceMatch(t *testing.T) {
 		"- small in number | small in number | small in number and quiet",
 	}, "\n")
 
-	claims, err := ParseClaimsOutput(raw, chunk)
+	claims, err := ParseClaimsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse claims: %v", err)
 	}
@@ -162,7 +163,7 @@ func TestNormalizeUnicodeEvidenceMatch(t *testing.T) {
 		"- \"ancient\" word-bearers | \"ancient\" word-bearers | the \"ancient\" word-bearers are known.",
 	}, "\n")
 
-	claims, err := ParseClaimsOutput(raw, chunk)
+	claims, err := ParseClaimsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse claims: %v", err)
 	}
@@ -322,7 +323,7 @@ func randomMarkdownWrap(input string) string {
 
 func randomReplaceQuotes(input string) string {
 	replacements := map[rune]rune{
-		'"': '\u201C',
+		'"':  '\u201C',
 		'\'': '\u2018',
 	}
 	var builder strings.Builder
@@ -362,7 +363,7 @@ func TestPhase1FixtureParsing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	claims, err := ParseClaimsOutput(string(payload), chunk)
+	claims, err := ParseClaimsOutput(string(payload), chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse fixture: %v", err)
 	}
@@ -374,7 +375,7 @@ func TestPhase1FixtureParsing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	claims, err = ParseClaimsOutput(string(payload), chunk)
+	claims, err = ParseClaimsOutput(string(payload), chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		t.Fatalf("parse fixture zero: %v", err)
 	}
@@ -386,7 +387,7 @@ func TestPhase1FixtureParsing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
 	}
-	if _, err := ParseClaimsOutput(string(payload), chunk); err == nil {
+	if _, err := ParseClaimsOutput(string(payload), chunk, nil, contextwindow.Config{Enabled: false}); err == nil {
 		t.Fatalf("expected malformed fixture to fail")
 	}
 }

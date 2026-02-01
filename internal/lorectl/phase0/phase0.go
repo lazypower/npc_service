@@ -109,10 +109,8 @@ func RunPhase0WithMetadata(ctx context.Context, client LLMClient, chunk models.C
 	meta.HeadingPath = rawMeta.HeadingPath
 	meta.TopLevelTitle = rawMeta.TopLevelTitle
 	meta.FirstProperNoun = rawMeta.FirstProperNoun
-
-	// Optional: Include raw/sanitized text for debugging
-	// meta.RawText = rawMeta.RawText
-	// meta.SanitizedText = chunk.Content
+	meta.RawText = rawMeta.RawText
+	meta.SanitizedText = chunk.Content
 
 	if err := ValidatePhase0Output(meta); err != nil {
 		return nil, OutputError{Err: fmt.Errorf("validate output: %w", err)}
