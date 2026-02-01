@@ -11,8 +11,9 @@ type Chunk struct {
 
 // ChunkMetadata represents Phase 0 output (<chunk_id>.json)
 // Spec reference: Section 13.1, 14.1
+// Phase 10.1: Extended with dual-pass metadata fields
 type ChunkMetadata struct {
-	SchemaVersion         string `json:"schema_version"` // MUST be "0.3"
+	SchemaVersion         string `json:"schema_version"` // MUST be "0.4.2"
 	ChunkID               string `json:"chunk_id"`
 	EligibleForExtraction bool   `json:"eligible_for_extraction"`
 	Reason                string `json:"reason"`
@@ -20,6 +21,18 @@ type ChunkMetadata struct {
 	OffsetBytes           int    `json:"offset_bytes"`
 	OffsetTokens          int    `json:"offset_tokens"`
 	LengthTokens          int    `json:"length_tokens"`
+
+	// Phase 10.1: Dual-pass metadata fields
+	SanitizedHash string `json:"sanitized_hash"`           // SHA256(sanitized_text)
+	RawHash       string `json:"raw_hash"`                 // SHA256(raw_text)
+	RawText       string `json:"raw_text,omitempty"`       // For inference + context windows
+	SanitizedText string `json:"sanitized_text,omitempty"` // For LLM extraction
+
+	// Phase 10.1: Metadata extraction fields
+	FilePath        string   `json:"file_path"`                   // Source document path
+	HeadingPath     []string `json:"heading_path,omitempty"`      // Heading hierarchy
+	TopLevelTitle   string   `json:"top_level_title,omitempty"`   // First H1/title
+	FirstProperNoun string   `json:"first_proper_noun,omitempty"` // From first sentence
 }
 
 // ClaimsArray represents Phase 1 output (<chunk_id>_claims.json)
@@ -39,6 +52,9 @@ type Claim struct {
 	OffsetEndBytes   int    `json:"offset_end_bytes"`
 	FullSentence     string `json:"full_sentence"`
 	NounNameHint     string `json:"noun_name_hint"`
+
+	// Phase 10.2: Context window for human interpretability
+	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
 }
 
 // RelationsArray represents Phase 2 output (<chunk_id>_relations.json)
@@ -59,6 +75,9 @@ type Relation struct {
 	Evidence         string `json:"evidence"`
 	OffsetStartBytes int    `json:"offset_start_bytes"`
 	OffsetEndBytes   int    `json:"offset_end_bytes"`
+
+	// Phase 10.2: Context window for human interpretability
+	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
 }
 
 // DocumentChunks represents file.chunks.json (MANIFEST ONLY)
@@ -118,8 +137,21 @@ type WorkspaceMetadata struct {
 	UpdatedAt     string `json:"updated_at"`     // ISO 8601 timestamp
 }
 
+// RYRMetadata tracks Relation Yield Ratio quality metrics
+// Phase 10.1: New structure for RYR quality heuristic
+type RYRMetadata struct {
+	ChunkID        string  `json:"chunk_id"`
+	ClaimsCount    int     `json:"claims_count"`
+	RelationsCount int     `json:"relations_count"`
+	RYR            float64 `json:"ryr"`            // relations_count / claims_count
+	Threshold      float64 `json:"threshold"`      // Configured minimum RYR
+	Passed         bool    `json:"passed"`         // RYR >= threshold
+	Attempts       int     `json:"attempts"`       // Number of retry attempts
+	LowConfidence  bool    `json:"low_confidence"` // Marked as low-confidence after exhaustion
+}
+
 // Constants
 const (
-	SchemaVersion    = "0.3"
-	DefaultChunkSize = 3500 // tokens
+	SchemaVersion    = "0.4.2" // Phase 10.2: Context windows
+	DefaultChunkSize = 3500    // tokens
 )

@@ -2,12 +2,14 @@ package phase0
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"npc_service/internal/lorectl/metadata"
 	"npc_service/internal/lorectl/models"
 )
 
@@ -168,4 +170,48 @@ func TestPhase0FixtureParsing(t *testing.T) {
 			t.Fatalf("expected error for malformed fixture")
 		}
 	})
+}
+
+func TestRunPhase0WithMetadata_BindsRawText(t *testing.T) {
+	client := &mockLLMClient{
+		response: strings.Join([]string{
+			"eligible_for_extraction: true",
+			"reason: ok",
+			"confidence: 50",
+		}, "\n"),
+	}
+
+	chunk := models.Chunk{
+		ChunkID: "abcdef0123456789",
+		Content: "the quick brown fox",
+	}
+
+	rawMeta := &metadata.RawMetadata{
+		FilePath:        "doc.md",
+		RawText:         "## Heading\n\nThe quick brown fox",
+		RawHash:         "rawhash",
+		HeadingPath:     []string{"Heading"},
+		TopLevelTitle:   "Heading",
+		FirstProperNoun: "Quick",
+	}
+
+	meta, err := RunPhase0WithMetadata(context.Background(), client, chunk, rawMeta)
+	if err != nil {
+		t.Fatalf("run phase0 with metadata: %v", err)
+	}
+
+	if meta.RawText != rawMeta.RawText {
+		t.Fatalf("expected raw_text %q, got %q", rawMeta.RawText, meta.RawText)
+	}
+	if meta.SanitizedText != chunk.Content {
+		t.Fatalf("expected sanitized_text %q, got %q", chunk.Content, meta.SanitizedText)
+	}
+}
+
+type mockLLMClient struct {
+	response string
+}
+
+func (m *mockLLMClient) Generate(ctx context.Context, prompt string) (string, error) {
+	return m.response, nil
 }

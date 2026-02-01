@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 
+	contextwindow "npc_service/internal/lorectl/context"
+	"npc_service/internal/lorectl/metadata"
 	"npc_service/internal/lorectl/models"
 
 	"golang.org/x/text/unicode/norm"
@@ -175,7 +177,8 @@ func RunPhase1(ctx context.Context, client LLMClient, chunk models.Chunk) ([]mod
 		return nil, fmt.Errorf("LLM generate: %w", err)
 	}
 
-	claims, err := ParseClaimsOutput(raw, chunk)
+	// Call new function with nil metadata and disabled context for backward compatibility
+	claims, err := ParseClaimsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
 	if err != nil {
 		return nil, OutputError{Err: fmt.Errorf("parse output: %w", err)}
 	}
@@ -185,7 +188,7 @@ func RunPhase1(ctx context.Context, client LLMClient, chunk models.Chunk) ([]mod
 
 // ParseClaimsOutput parses Phase 1 LLM output
 // Spec reference: Section 3 (Phase 1), Section 19.2
-func ParseClaimsOutput(raw string, chunk models.Chunk) ([]models.Claim, error) {
+func ParseClaimsOutput(raw string, chunk models.Chunk, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) ([]models.Claim, error) {
 	lines := strings.Split(raw, "\n")
 
 	claimsStart := -1
@@ -213,7 +216,7 @@ func ParseClaimsOutput(raw string, chunk models.Chunk) ([]models.Claim, error) {
 			return nil, fmt.Errorf("invalid claim line (missing bullet): %s", line)
 		}
 
-		claim, err := parseClaimLine(line[2:], chunk)
+		claim, err := parseClaimLine(line[2:], chunk, chunkMeta, contextCfg)
 		if err != nil {
 			return nil, fmt.Errorf("parse claim line: %w", err)
 		}
@@ -229,7 +232,7 @@ func ParseClaimsOutput(raw string, chunk models.Chunk) ([]models.Claim, error) {
 
 // parseClaimLine parses a single claim line
 // Format: <claim> | <evidence> | <full sentence>
-func parseClaimLine(line string, chunk models.Chunk) (models.Claim, error) {
+func parseClaimLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) (models.Claim, error) {
 	parts := strings.Split(line, "|")
 	if len(parts) != 3 {
 		return models.Claim{}, fmt.Errorf("expected 3 parts, got %d", len(parts))
@@ -281,6 +284,17 @@ func parseClaimLine(line string, chunk models.Chunk) (models.Claim, error) {
 		return models.Claim{}, fmt.Errorf("find evidence offsets: %w", err)
 	}
 
+	// Phase 10.2: Extract context window from raw_text
+	var contextWindow string
+	if chunkMeta != nil && chunkMeta.RawText != "" {
+		contextWindow = contextwindow.ExtractWindowSafe(
+			chunkMeta.RawText,
+			offsetStart,
+			offsetEnd,
+			contextCfg,
+		)
+	}
+
 	claimID := computeClaimID(claimText, offsetStart, offsetEnd)
 	if !claimIDRegex.MatchString(claimID) {
 		return models.Claim{}, fmt.Errorf("invalid claim ID format: %s", claimID)
@@ -295,6 +309,7 @@ func parseClaimLine(line string, chunk models.Chunk) (models.Claim, error) {
 		OffsetEndBytes:   offsetEnd,
 		FullSentence:     fullSentence,
 		NounNameHint:     "",
+		ContextWindow:    contextWindow, // Phase 10.2: NEW
 	}, nil
 }
 
@@ -363,4 +378,37 @@ func ValidateClaim(claim models.Claim) error {
 	}
 
 	return nil
+}
+
+// RunPhase1WithMetadata executes Phase 1 with noun hint resolution and context windows
+// Phase 10.1: NEW function for dual-pass integration
+// Phase 10.2: Extended with context window extraction
+func RunPhase1WithMetadata(ctx context.Context, client LLMClient, chunk models.Chunk, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) ([]models.Claim, error) {
+	// Existing Phase 1 logic (unchanged)
+	prompt := fmt.Sprintf(Phase1Prompt, chunk.Content)
+	raw, err := client.Generate(ctx, prompt)
+	if err != nil {
+		return nil, fmt.Errorf("LLM generate: %w", err)
+	}
+
+	// Phase 10.2: Pass context config to parser
+	claims, err := ParseClaimsOutput(raw, chunk, chunkMeta, contextCfg)
+	if err != nil {
+		return nil, OutputError{Err: fmt.Errorf("parse output: %w", err)}
+	}
+
+	// Phase 10.1: Resolve noun name hint for each claim
+	if chunkMeta != nil {
+		nounHint := metadata.ResolveNounNameHint(
+			chunkMeta.HeadingPath,
+			chunkMeta.FirstProperNoun,
+			chunkMeta.TopLevelTitle,
+		)
+
+		for i := range claims {
+			claims[i].NounNameHint = nounHint
+		}
+	}
+
+	return claims, nil
 }

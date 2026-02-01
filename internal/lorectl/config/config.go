@@ -14,11 +14,13 @@ import (
 
 // Config represents the complete lorectl configuration
 type Config struct {
-	LLM       LLMConfig       `mapstructure:"llm"`
-	Phases    PhasesConfig    `mapstructure:"phases"`
-	Chunking  ChunkingConfig  `mapstructure:"chunking"`
-	Workspace WorkspaceConfig `mapstructure:"workspace"`
-	Retries   RetryConfig     `mapstructure:"retries" yaml:"retries"`
+	LLM             LLMConfig             `mapstructure:"llm"`
+	Phases          PhasesConfig          `mapstructure:"phases"`
+	Chunking        ChunkingConfig        `mapstructure:"chunking"`
+	Workspace       WorkspaceConfig       `mapstructure:"workspace"`
+	Retries         RetryConfig           `mapstructure:"retries" yaml:"retries"`
+	RelationQuality RelationQualityConfig `mapstructure:"relation_quality"` // Phase 10.1: NEW
+	Context         ContextConfig         `mapstructure:"context"`          // Phase 10.2: NEW
 }
 
 // RetryConfig defines retry behavior for phases.
@@ -27,6 +29,24 @@ type RetryConfig struct {
 	MaxAttempts       int     `mapstructure:"max_attempts" yaml:"max_attempts"`
 	BackoffInitialMs  int     `mapstructure:"backoff_initial_ms" yaml:"backoff_initial_ms"`
 	BackoffMultiplier float64 `mapstructure:"backoff_multiplier" yaml:"backoff_multiplier"`
+}
+
+// RelationQualityConfig defines RYR quality heuristic settings
+// Phase 10.1: NEW
+type RelationQualityConfig struct {
+	Enabled               bool    `mapstructure:"enabled"`
+	MinRelationYieldRatio float64 `mapstructure:"min_relation_yield_ratio"`
+	LowYieldRetryAttempts int     `mapstructure:"low_yield_retry_attempts"`
+	FallbackModel         string  `mapstructure:"fallback_model"`
+	FallbackEnabled       bool    `mapstructure:"fallback_enabled"`
+}
+
+// ContextConfig defines context window extraction settings
+// Phase 10.2: NEW
+type ContextConfig struct {
+	Enabled   bool `mapstructure:"enabled"`
+	PreBytes  int  `mapstructure:"pre_bytes"`
+	PostBytes int  `mapstructure:"post_bytes"`
 }
 
 // LLMConfig defines global LLM defaults
@@ -146,6 +166,18 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("retries.max_attempts", 5)
 	v.SetDefault("retries.backoff_initial_ms", 200)
 	v.SetDefault("retries.backoff_multiplier", 1.5)
+
+	// Phase 10.1: Relation quality defaults
+	v.SetDefault("relation_quality.enabled", true)
+	v.SetDefault("relation_quality.min_relation_yield_ratio", 0.10)
+	v.SetDefault("relation_quality.low_yield_retry_attempts", 3)
+	v.SetDefault("relation_quality.fallback_model", "")
+	v.SetDefault("relation_quality.fallback_enabled", false)
+
+	// Phase 10.2: Context window defaults
+	v.SetDefault("context.enabled", true)
+	v.SetDefault("context.pre_bytes", 80)
+	v.SetDefault("context.post_bytes", 80)
 }
 
 // applyRetryDefaults ensures retry defaults are set when missing.
@@ -196,6 +228,22 @@ func validateConfig(cfg *Config) error {
 	}
 	if cfg.Retries.BackoffMultiplier < 0 {
 		return fmt.Errorf("retries.backoff_multiplier must be non-negative")
+	}
+
+	// Phase 10.1: Validate relation quality config
+	if cfg.RelationQuality.MinRelationYieldRatio < 0 || cfg.RelationQuality.MinRelationYieldRatio > 1 {
+		return fmt.Errorf("relation_quality.min_relation_yield_ratio must be between 0 and 1")
+	}
+	if cfg.RelationQuality.LowYieldRetryAttempts < 0 {
+		return fmt.Errorf("relation_quality.low_yield_retry_attempts must be non-negative")
+	}
+
+	// Phase 10.2: Validate context config
+	if cfg.Context.PreBytes < 0 {
+		return fmt.Errorf("context.pre_bytes must be non-negative")
+	}
+	if cfg.Context.PostBytes < 0 {
+		return fmt.Errorf("context.post_bytes must be non-negative")
 	}
 
 	// Validate phase overrides if present
@@ -271,10 +319,11 @@ func (c *Config) GetEffectiveLLMConfig(phase string) LLMConfig {
 // ComputeHash computes a hash of the effective configuration for deterministic reprocessing
 func (c *Config) ComputeHash() string {
 	// Create a deterministic string representation of the config
-	data := fmt.Sprintf("llm:%s:%s:%s:%s:%0.3f|chunking:%d|workspace:%s:%t",
+	data := fmt.Sprintf("llm:%s:%s:%s:%s:%0.3f|chunking:%d|workspace:%s:%t|context:%t:%d:%d",
 		c.LLM.BaseURL, c.LLM.APIKey, c.LLM.Model, c.LLM.Timeout, c.LLM.Temperature,
 		c.Chunking.MaxTokens,
-		c.Workspace.Path, c.Workspace.Force)
+		c.Workspace.Path, c.Workspace.Force,
+		c.Context.Enabled, c.Context.PreBytes, c.Context.PostBytes)
 
 	// Add phase overrides if present
 	if c.Phases.Phase0 != nil {

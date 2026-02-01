@@ -271,3 +271,28 @@ func readJSON(path string, v interface{}) error {
 
 	return nil
 }
+
+// Phase 10.1: RYR metadata functions
+
+// WriteRYRMetadata writes RYR metadata (<chunk_id>_ryr.json)
+func WriteRYRMetadata(ryrMeta *models.RYRMetadata) error {
+	path := filepath.Join(ChunksDir, ryrMeta.ChunkID+"_ryr.json")
+	return writeJSON(path, ryrMeta)
+}
+
+// ReadRYRMetadata reads RYR metadata
+func ReadRYRMetadata(chunkID string) (*models.RYRMetadata, error) {
+	path := filepath.Join(ChunksDir, chunkID+"_ryr.json")
+	var meta models.RYRMetadata
+	if err := readJSON(path, &meta); err != nil {
+		return nil, err
+	}
+	return &meta, nil
+}
+
+// RYRMetadataExists checks if RYR metadata exists
+func RYRMetadataExists(chunkID string) bool {
+	path := filepath.Join(ChunksDir, chunkID+"_ryr.json")
+	_, err := os.Stat(path)
+	return err == nil
+}

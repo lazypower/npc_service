@@ -7,8 +7,8 @@ import (
 )
 
 func TestSchemaVersionConstant(t *testing.T) {
-	if SchemaVersion != "0.3" {
-		t.Fatalf("expected schema version 0.3, got %s", SchemaVersion)
+	if SchemaVersion != "0.4.2" {
+		t.Fatalf("expected schema version 0.4.2, got %s", SchemaVersion)
 	}
 }
 
