@@ -1,0 +1,3 @@
+CLAIMS:
+- ornata stands tall | ornata stands tall | the city of ornata stands tall.
+- ornata was founded in 1204 | founded in 1204 | it was founded in 1204.

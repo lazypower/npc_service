@@ -1,0 +1,194 @@
+package llm
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
+)
+
+// LLMClient interface for dependency injection
+type LLMClient interface {
+	Generate(ctx context.Context, prompt string) (string, error)
+}
+
+// Client represents an LLM backend client
+type Client struct {
+	BaseURL     string
+	Model       string
+	APIKey      string
+	Temperature float64
+	HTTPClient  *http.Client
+	Debug       bool
+}
+
+var _ LLMClient = (*Client)(nil)
+
+// Config holds LLM configuration
+type Config struct {
+	BaseURL     string
+	Model       string
+	APIKey      string
+	Timeout     time.Duration
+	Debug       bool
+	Temperature float64
+}
+
+// NewClient creates a new LLM client
+func NewClient(cfg Config) *Client {
+	if cfg.Timeout == 0 {
+		cfg.Timeout = 60 * time.Second
+	}
+
+	return &Client{
+		BaseURL:     cfg.BaseURL,
+		Model:       cfg.Model,
+		APIKey:      cfg.APIKey,
+		Temperature: cfg.Temperature,
+		Debug:       cfg.Debug,
+		HTTPClient: &http.Client{
+			Timeout: cfg.Timeout,
+		},
+	}
+}
+
+// GenerateRequest represents an LLM generation request
+type GenerateRequest struct {
+	Model       string  `json:"model"`
+	Prompt      string  `json:"prompt"`
+	Temperature float64 `json:"temperature"`
+	TopP        float64 `json:"top_p"`
+	MaxTokens   int     `json:"max_tokens,omitempty"`
+	Stream      bool    `json:"stream"`
+}
+
+// GenerateResponse represents an LLM generation response
+type GenerateResponse struct {
+	Text     string `json:"text"`
+	Response string `json:"response"`
+	Model    string `json:"model"`
+	Tokens   int    `json:"tokens"`
+}
+
+// Generate sends a prompt to the LLM and returns the response
+// Spec reference: Section 7.3 (temperature=0, top_p=1)
+func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
+	temperature := c.Temperature
+	if temperature == 0 {
+		temperature = 0.0
+	}
+
+	req := GenerateRequest{
+		Model:       c.Model,
+		Prompt:      prompt,
+		Temperature: temperature,
+		TopP:        1.0,
+		MaxTokens:   2000,
+		Stream:      false,
+	}
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return "", fmt.Errorf("marshal request: %w", err)
+	}
+
+	if c.Debug {
+		log.Printf("LLM request to %s/generate\n", c.BaseURL)
+		log.Printf("LLM request body: %s\n", string(body))
+	}
+
+	reqCtx, cancel := context.WithCancel(ctx)
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, "POST", c.BaseURL+"/generate", bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("create request: %w", err)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+
+	signalCtx, stopSignal := signal.NotifyContext(reqCtx, os.Interrupt)
+	defer stopSignal()
+	httpReq = httpReq.WithContext(signalCtx)
+	defer cancel()
+
+	resp, err := c.HTTPClient.Do(httpReq)
+	if err != nil {
+		return "", fmt.Errorf("send request: %w", err)
+	}
+	defer func() {
+		cancel()
+		_ = signalCtx
+		if resp.Body != nil {
+			resp.Body.Close()
+		}
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		if c.Debug {
+			log.Printf("LLM error response: %s\n", string(body))
+		}
+		return "", fmt.Errorf("LLM error %d: %s", resp.StatusCode, string(body))
+	}
+
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		return "", fmt.Errorf("read response: %w", err)
+	}
+	if c.Debug {
+		log.Printf("LLM response body: %s\n", string(body))
+	}
+
+	var genResp GenerateResponse
+	if err := json.Unmarshal(body, &genResp); err != nil {
+		return "", fmt.Errorf("decode response: %w", err)
+	}
+
+	if genResp.Text != "" {
+		return genResp.Text, nil
+	}
+	if genResp.Response != "" {
+		return genResp.Response, nil
+	}
+
+	return "", fmt.Errorf("empty LLM response")
+}
+
+// MockClient provides a mock LLM for testing
+type MockClient struct {
+	Responses map[string]string // prompt prefix -> response
+}
+
+var _ LLMClient = (*MockClient)(nil)
+
+// NewMockClient creates a new mock client with default responses
+func NewMockClient() *MockClient {
+	return &MockClient{
+		Responses: make(map[string]string),
+	}
+}
+
+// Generate returns a canned response for testing
+func (m *MockClient) Generate(ctx context.Context, prompt string) (string, error) {
+	// Match by prompt prefix
+	for prefix, response := range m.Responses {
+		if len(prompt) >= len(prefix) && prompt[:len(prefix)] == prefix {
+			return response, nil
+		}
+	}
+	return "", fmt.Errorf("no mock response for prompt")
+}
+
+// SetResponse sets a mock response for a prompt prefix
+func (m *MockClient) SetResponse(promptPrefix, response string) {
+	m.Responses[promptPrefix] = response
+}

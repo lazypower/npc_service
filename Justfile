@@ -9,6 +9,7 @@ default:
 build:
     @echo "Building asterine-router..."
     devbox run go build -o asterine-router cmd/asterine-router/main.go
+    devbox run go build -o lorectl cmd/lorectl/main.go
 
 # Build using native Go (no devbox)
 build-native:
@@ -76,6 +77,7 @@ check: fmt vet
 clean:
     @echo "Cleaning build artifacts..."
     rm -f asterine-router
+    rm -f lorectl
     rm -f coverage.out coverage.html
     rm -rf audio/
 
@@ -164,3 +166,65 @@ install-tools:
     @echo "Installing development tools..."
     go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
     @echo "✅ Tools installed"
+
+# === LORECTL COMMANDS ===
+
+# Build lorectl
+lorectl-build:
+    @echo "Building lorectl..."
+    devbox run go build -ldflags="-X main.version=$(git rev-parse --short HEAD)" -o lorectl cmd/lorectl/main.go
+
+# Run lorectl tests
+lorectl-test:
+    @echo "Running lorectl tests..."
+    devbox run go test ./internal/lorectl/...
+
+# Run lorectl fuzz tests
+lorectl-fuzz:
+    @echo "Running lorectl fuzz tests..."
+    devbox run go test ./internal/lorectl/phase1 -run Fuzz -fuzz=FuzzEvidenceMatching
+
+# Run lorectl with args
+lorectl-run *ARGS:
+    @echo "Running lorectl..."
+    devbox run go run cmd/lorectl/main.go {{ARGS}}
+
+# Clean lorectl artifacts
+lorectl-clean:
+    @echo "Cleaning lorectl artifacts..."
+    rm -f lorectl
+    rm -rf workspace/
+
+# Run tests with coverage
+lorectl-coverage:
+    @echo "Running lorectl tests with coverage..."
+    devbox run go test ./internal/lorectl/... -coverprofile=coverage.out
+    devbox run go tool cover -html=coverage.out -o coverage.html
+    @echo "Coverage report: coverage.html"
+
+# Run integration tests
+lorectl-integration:
+    @echo "Running lorectl integration tests..."
+    LORECTL_TEST_LLM=1 devbox run go test ./internal/lorectl/... -tags=integration -v
+
+# Create example config file
+lorectl-config-example:
+    @echo "Creating example config file..."
+    cp lorectl.yaml.example lorectl.yaml
+    @echo "Created lorectl.yaml from example"
+
+# Validate config file
+lorectl-config-validate CONFIG="lorectl.yaml":
+    @echo "Validating config file: {{CONFIG}}"
+    devbox run go run cmd/lorectl/main.go --config {{CONFIG}} --help > /dev/null && echo "Config file is valid" || echo "Config file has errors"
+
+# Show effective config (dry run)
+lorectl-config-show CONFIG="":
+    @echo "Showing effective configuration..."
+    @if [ "{{CONFIG}}" != "" ]; then \
+        echo "Using config file: {{CONFIG}}"; \
+        devbox run go run -ldflags="-X main.configPath={{CONFIG}}" cmd/lorectl/main.go --help > /dev/null 2>&1; \
+    else \
+        echo "Using default config lookup"; \
+        devbox run go run cmd/lorectl/main.go --help > /dev/null 2>&1; \
+    fi

@@ -1,0 +1,67 @@
+id: threadscar
+name: The Threadscar
+world: arkanthys
+domain: geography
+category: location
+
+summary:
+  one_liner: A reality-torn canyon where the fabric of existence frays
+  paragraph: The Threadscar is a jagged wound in the landscape where the boundaries between worlds have worn thin. Travelers report time distortions, phantom echoes of alternate realities, and the unsettling sensation of being observed by their own reflections.
+
+canonical_facts:
+  - id: dimensional-instability
+    text: The canyon exhibits measurable dimensional instability, with reality anchors required for safe passage
+  - id: temporal-anomalies
+    text: Time flows inconsistently within the Threadscar, with explorers emerging hours before they entered
+  - id: mirror-echoes
+    text: Reflective surfaces within the canyon sometimes show alternate versions of viewers
+
+unreliable_or_conflicting_accounts:
+  - source: Cartographer's Guild Report 7821
+    claim: The Threadscar was formed by a meteor impact during the Third Age
+    reliability: low
+  - source: Elder Mira's Account
+    claim: The canyon appeared overnight after a failed magical experiment
+    reliability: medium
+
+timeline:
+  created: unknown
+  first_recorded: Third Age, Year 412
+  key_epochs:
+    - epoch: third-age-discovery
+      description: First documented exploration by the Cartographer's Guild
+    - epoch: fourth-age-quarantine
+      description: Royal decree establishing the quarantine zone
+
+relations:
+  parents:
+    - arkanthys
+  related:
+    - type: location
+      id: reality-anchor-station-7
+      relation: contains safety infrastructure
+
+perspective_overrides:
+  elder-mira:
+    knowledge_level: full
+    emotional_coloring: guilt and fascination
+    allowed_truths:
+      - dimensional-instability
+      - temporal-anomalies
+      - mirror-echoes
+  guard-captain-torres:
+    knowledge_level: partial
+    emotional_coloring: professional wariness
+    taboos:
+      - discussing the disappearances
+    allowed_truths:
+      - dimensional-instability
+
+tags:
+  - dangerous
+  - dimensional
+  - mysterious
+  - quarantine-zone
+
+notes:
+  gm_only: Players approaching the Threadscar should feel increasing unease. Use mirror-echo encounters sparingly for maximum impact.

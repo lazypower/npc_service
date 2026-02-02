@@ -1,5 +1,6 @@
 # Binaries
 asterine-router
+/lorectl
 *.exe
 *.dll
 *.so
@@ -15,6 +16,9 @@ coverage.html
 # Audio files
 audio/
 
+# lorectl workspace
+workspace/
+
 # Node modules (wscat only)
 node_modules/
 package-lock.json
@@ -22,6 +26,9 @@ package-lock.json
 # Documentation artifacts
 AGENTS.md
 phase*.md
+
+# lorectl config
+/lorectl.yaml
 
 # IDE
 .vscode/
@@ -33,3 +40,5 @@ phase*.md
 # OS
 .DS_Store
 Thumbs.db
+.opencode
+./lorectl

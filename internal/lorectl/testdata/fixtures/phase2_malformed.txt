@@ -1,0 +1,2 @@
+RELATIONS:
+- malformed line without delimiters

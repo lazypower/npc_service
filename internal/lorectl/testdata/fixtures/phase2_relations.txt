@@ -1,0 +1,3 @@
+RELATIONS:
+sky | is | blue || "sky is blue"
+ornata | stands | tall || "ornata stands tall"
