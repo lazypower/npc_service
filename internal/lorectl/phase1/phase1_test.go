@@ -129,6 +129,178 @@ func TestFindEvidenceOffsetsNotFound(t *testing.T) {
 	}
 }
 
+func TestFindEvidenceOffsetsCaseInsensitive(t *testing.T) {
+	cases := []struct {
+		name         string
+		content      string
+		evidence     string
+		fullSentence string
+		wantStart    int
+		wantEnd      int
+	}{
+		{
+			name:         "lowercase evidence in uppercase content",
+			content:      "The Gold Lattice is sacred.",
+			evidence:     "gold lattice",
+			fullSentence: "",
+			wantStart:    4,
+			wantEnd:      16,
+		},
+		{
+			name:         "uppercase evidence in lowercase content",
+			content:      "the gold lattice is sacred.",
+			evidence:     "Gold Lattice",
+			fullSentence: "",
+			wantStart:    4,
+			wantEnd:      16,
+		},
+		{
+			name:         "mixed case evidence",
+			content:      "The ORNATA are a humanoid people.",
+			evidence:     "Ornata are a Humanoid",
+			fullSentence: "",
+			wantStart:    4,
+			wantEnd:      25,
+		},
+		{
+			name:         "case insensitive with full sentence",
+			content:      "The city of Ornata stands tall. It was founded in 1204.",
+			evidence:     "ornata stands",
+			fullSentence: "THE CITY OF ORNATA STANDS TALL.",
+			wantStart:    12,
+			wantEnd:      25,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end, err := findEvidenceOffsets(tc.content, tc.evidence, tc.fullSentence)
+			if err != nil {
+				t.Fatalf("findEvidenceOffsets: %v", err)
+			}
+			if start != tc.wantStart {
+				t.Errorf("start = %d, want %d", start, tc.wantStart)
+			}
+			if end != tc.wantEnd {
+				t.Errorf("end = %d, want %d", end, tc.wantEnd)
+			}
+		})
+	}
+}
+
+func TestStripLLMQuotes(t *testing.T) {
+	cases := []struct {
+		input    string
+		expected string
+	}{
+		// Double quotes
+		{`"The Beshat are small"`, `The Beshat are small`},
+		// Single quotes
+		{`'The Beshat are small'`, `The Beshat are small`},
+		// Fancy double quotes (left/right)
+		{"\u201CThe Beshat are small\u201D", `The Beshat are small`},
+		// Fancy single quotes (left/right)
+		{"\u2018The Beshat are small\u2019", `The Beshat are small`},
+		// No quotes - unchanged
+		{`The Beshat are small`, `The Beshat are small`},
+		// Mismatched quotes - unchanged
+		{`"The Beshat are small'`, `"The Beshat are small'`},
+		// Internal quotes preserved
+		{`"He said "hello" to them"`, `He said "hello" to them`},
+		// Empty string
+		{`""`, ``},
+		// Single char
+		{`"a"`, `a`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			result := stripLLMQuotes(tc.input)
+			if result != tc.expected {
+				t.Errorf("stripLLMQuotes(%q) = %q, want %q", tc.input, result, tc.expected)
+			}
+		})
+	}
+}
+
+func TestParseClaimLineWithQuotedEvidence(t *testing.T) {
+	// Test that LLM-quoted evidence is properly stripped and matched
+	chunk := models.Chunk{
+		ChunkID: "abcdef0123456789",
+		Content: "The Beshat are small in number and do not build cities.",
+	}
+	raw := strings.Join([]string{
+		"CLAIMS:",
+		`- The Beshat are small | "The Beshat are small" | "The Beshat are small in number and do not build cities."`,
+	}, "\n")
+
+	claims, err := ParseClaimsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
+	if err != nil {
+		t.Fatalf("parse claims with quoted evidence: %v", err)
+	}
+	if len(claims) != 1 {
+		t.Fatalf("expected 1 claim, got %d", len(claims))
+	}
+}
+
+func TestQuoteTypeNormalization(t *testing.T) {
+	// Test that single quotes in evidence match double quotes in content
+	cases := []struct {
+		name         string
+		content      string
+		evidence     string
+		fullSentence string
+		shouldMatch  bool
+	}{
+		{
+			name:         "single quotes in evidence, double in content",
+			content:      `deep gold "birthmarks" where the infusion is close`,
+			evidence:     `deep gold 'birthmarks'`,
+			fullSentence: "",
+			shouldMatch:  true,
+		},
+		{
+			name:         "double quotes in evidence, single in content",
+			content:      `deep gold 'birthmarks' where the infusion is close`,
+			evidence:     `deep gold "birthmarks"`,
+			fullSentence: "",
+			shouldMatch:  true,
+		},
+		{
+			name:         "fancy quotes in content, straight in evidence",
+			content:      "deep gold \u201Cbirthmarks\u201D where the infusion",
+			evidence:     `deep gold "birthmarks"`,
+			fullSentence: "",
+			shouldMatch:  true,
+		},
+		{
+			name:         "mixed quotes normalize correctly",
+			content:      `He said "hello" and 'goodbye'`,
+			evidence:     `said "hello" and "goodbye"`,
+			fullSentence: "",
+			shouldMatch:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end, err := findEvidenceOffsets(tc.content, tc.evidence, tc.fullSentence)
+			if tc.shouldMatch {
+				if err != nil {
+					t.Errorf("expected match but got error: %v", err)
+				}
+				if start < 0 || end <= start {
+					t.Errorf("expected valid offsets, got [%d, %d)", start, end)
+				}
+			} else {
+				if err == nil {
+					t.Errorf("expected no match but got offsets [%d, %d)", start, end)
+				}
+			}
+		})
+	}
+}
+
 func TestCleanMarkdownEvidenceMatch(t *testing.T) {
 	content := "# **small in number** and _quiet_\n\n![badge](badge.png) [link](https://example.com)"
 	chunk := models.Chunk{

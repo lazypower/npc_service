@@ -16,6 +16,11 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// Note: phase1 uses its own SanitizeText/normalizeUnicode for evidence matching
+// which includes lowercasing. The normalize package provides v2.2 normalization
+// without lowercasing. Evidence matching in phase1 relies on the lowercased
+// comparison for case-insensitive matching.
+
 // OutputError marks malformed Phase 1 outputs.
 type OutputError struct {
 	Err error
@@ -133,10 +138,9 @@ func normalizeUnicode(input string) string {
 			builder.WriteRune(' ')
 		case '\u2013', '\u2014', '\u2015':
 			builder.WriteRune('-')
-		case '\u201C', '\u201D':
+		case '\u201C', '\u201D', '\u2018', '\u2019', '\'':
+			// Normalize all quote types to double quote for consistent matching
 			builder.WriteRune('"')
-		case '\u2018', '\u2019':
-			builder.WriteRune('\'')
 		default:
 			builder.WriteRune(r)
 		}
@@ -151,6 +155,24 @@ func normalizeEvidenceInputs(chunk, evidence string) (string, string, string, st
 	chunkNorm := SanitizeText(chunk)
 	evidenceNorm := SanitizeText(evidence)
 	return chunkRaw, chunkNorm, evidenceRaw, evidenceNorm
+}
+
+// stripLLMQuotes removes leading/trailing quotes that LLMs often add around verbatim evidence.
+// This handles both regular quotes and fancy quotes that get normalized to regular quotes.
+func stripLLMQuotes(s string) string {
+	// First normalize fancy quotes to regular quotes for consistent stripping
+	s = strings.ReplaceAll(s, "\u201C", "\"") // left double quote
+	s = strings.ReplaceAll(s, "\u201D", "\"") // right double quote
+	s = strings.ReplaceAll(s, "\u2018", "'")  // left single quote
+	s = strings.ReplaceAll(s, "\u2019", "'")  // right single quote
+
+	// Strip matching quotes
+	if len(s) >= 2 {
+		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
+			return s[1 : len(s)-1]
+		}
+	}
+	return s
 }
 
 func matchEvidence(chunk, evidence string) (int, int, bool) {
@@ -233,14 +255,31 @@ func ParseClaimsOutput(raw string, chunk models.Chunk, chunkMeta *models.ChunkMe
 // parseClaimLine parses a single claim line
 // Format: <claim> | <evidence> | <full sentence>
 func parseClaimLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMetadata, contextCfg contextwindow.Config) (models.Claim, error) {
-	parts := strings.Split(line, "|")
-	if len(parts) != 3 {
+	// First try splitting on " | " (pipe with spaces) for cleaner parsing
+	parts := strings.Split(line, " | ")
+	if len(parts) < 3 {
+		// Fall back to splitting on just "|"
+		parts = strings.Split(line, "|")
+	}
+
+	if len(parts) < 3 {
 		return models.Claim{}, fmt.Errorf("expected 3 parts, got %d", len(parts))
 	}
 
+	// If we got more than 3 parts, the evidence or full_sentence contained pipes
+	// Assume format: claim | evidence (with pipes) | full_sentence
+	// The full_sentence is typically the last part, so join middle parts as evidence
+	if len(parts) > 3 {
+		// Last part is full_sentence, first is claim, everything else is evidence
+		claimPart := parts[0]
+		fullSentencePart := parts[len(parts)-1]
+		evidencePart := strings.Join(parts[1:len(parts)-1], "|")
+		parts = []string{claimPart, evidencePart, fullSentencePart}
+	}
+
 	claimTextRaw := strings.TrimSpace(parts[0])
-	evidenceRaw := strings.TrimSpace(parts[1])
-	fullSentenceRaw := strings.TrimSpace(parts[2])
+	evidenceRaw := stripLLMQuotes(strings.TrimSpace(parts[1]))
+	fullSentenceRaw := stripLLMQuotes(strings.TrimSpace(parts[2]))
 
 	if claimTextRaw == "" {
 		return models.Claim{}, fmt.Errorf("empty claim_text in claim line")
@@ -279,7 +318,7 @@ func parseClaimLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMeta
 	_ = startNorm
 	_ = endNorm
 
-	offsetStart, offsetEnd, err := findEvidenceOffsets(chunk.Content, evidence, fullSentence)
+	offsetStart, offsetEnd, err := findEvidenceOffsets(chunk.Content, evidenceRaw, fullSentenceRaw)
 	if err != nil {
 		return models.Claim{}, fmt.Errorf("find evidence offsets: %w", err)
 	}
@@ -313,18 +352,37 @@ func parseClaimLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMeta
 	}, nil
 }
 
-// findEvidenceOffsets locates evidence in chunk content
+// normalizeQuotes converts all quote types to a canonical form for matching.
+// This handles LLM returning single quotes when source has double quotes or vice versa.
+func normalizeQuotes(s string) string {
+	// Normalize all quote types to straight double quote
+	s = strings.ReplaceAll(s, "\u201C", "\"") // left double quote
+	s = strings.ReplaceAll(s, "\u201D", "\"") // right double quote
+	s = strings.ReplaceAll(s, "\u2018", "'")  // left single quote -> straight single
+	s = strings.ReplaceAll(s, "\u2019", "'")  // right single quote -> straight single
+	// Convert all single quotes to double for canonical matching
+	s = strings.ReplaceAll(s, "'", "\"")
+	return s
+}
+
+// findEvidenceOffsets locates evidence in chunk content using case-insensitive matching
 // Spec reference: Section 19.2, 19.3
 func findEvidenceOffsets(content, evidence, fullSentence string) (int, int, error) {
+	// Use case-insensitive matching to handle LLM casing variations
+	// Also normalize quotes to handle LLM changing quote types
+	contentLower := normalizeQuotes(strings.ToLower(content))
+	evidenceLower := normalizeQuotes(strings.ToLower(evidence))
+	fullSentenceLower := normalizeQuotes(strings.ToLower(fullSentence))
+
 	if fullSentence != "" {
-		sentenceIdx := strings.Index(content, fullSentence)
+		sentenceIdx := strings.Index(contentLower, fullSentenceLower)
 		if sentenceIdx != -1 {
-			sentenceContent := content[sentenceIdx : sentenceIdx+len(fullSentence)]
-			evidenceIdx := strings.Index(sentenceContent, evidence)
+			sentenceContent := contentLower[sentenceIdx : sentenceIdx+len(fullSentenceLower)]
+			evidenceIdx := strings.Index(sentenceContent, evidenceLower)
 			if evidenceIdx != -1 {
 				offsetStart := sentenceIdx + evidenceIdx
 				offsetEnd := offsetStart + len(evidence)
-				if strings.Count(content, evidence) > 1 {
+				if strings.Count(contentLower, evidenceLower) > 1 {
 					log.Printf("WARNING: Evidence appears multiple times in chunk; using first occurrence at offset %d", offsetStart)
 				}
 				return offsetStart, offsetEnd, nil
@@ -333,12 +391,12 @@ func findEvidenceOffsets(content, evidence, fullSentence string) (int, int, erro
 		}
 	}
 
-	evidenceIdx := strings.Index(content, evidence)
+	evidenceIdx := strings.Index(contentLower, evidenceLower)
 	if evidenceIdx == -1 {
 		return 0, 0, fmt.Errorf("evidence not found in chunk: %s", evidence)
 	}
 
-	secondOccurrence := strings.Index(content[evidenceIdx+1:], evidence)
+	secondOccurrence := strings.Index(contentLower[evidenceIdx+1:], evidenceLower)
 	if secondOccurrence != -1 {
 		log.Printf("WARNING: Evidence appears multiple times in chunk; using first occurrence at offset %d", evidenceIdx)
 	}
