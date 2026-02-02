@@ -1,5 +1,9 @@
 package models
 
+import (
+	"npc_service/internal/lorectl/provenance"
+)
+
 // Chunk represents a document segment with deterministic ID
 type Chunk struct {
 	ChunkID      string `json:"chunk_id"`
@@ -55,6 +59,26 @@ type Claim struct {
 
 	// Phase 10.2: Context window for human interpretability
 	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
+
+	// v2.2: Canonical text for identity-stable ID generation
+	CanonicalClaimText   string `json:"canonical_claim_text,omitempty"`
+	CanonicalEvidence    string `json:"canonical_evidence,omitempty"`
+	NormalizerVersion    string `json:"normalizer_version,omitempty"`
+	CanonicalizerVersion string `json:"canonicalizer_version,omitempty"`
+
+	// v2.2: Parse quality tracking
+	ParseQuality string `json:"parse_quality,omitempty"` // clean, partial, dirty
+
+	// v2.2: Evidence match status (not used for ID generation)
+	MatchStatus string  `json:"match_status,omitempty"` // matched, ambiguous, not_found
+	MatchScore  float64 `json:"match_score,omitempty"`
+
+	// v2.2: Embedding for semantic operations (M3)
+	Embedding            []float32 `json:"embedding,omitempty"`
+	EmbeddingFingerprint string    `json:"embedding_fingerprint,omitempty"`
+
+	// v2.2: Provenance tracking (M5)
+	Provenance *provenance.Record `json:"provenance,omitempty"`
 }
 
 // RelationsArray represents Phase 2 output (<chunk_id>_relations.json)
@@ -78,6 +102,9 @@ type Relation struct {
 
 	// Phase 10.2: Context window for human interpretability
 	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
+
+	// v2.2: Provenance tracking (M5)
+	Provenance *provenance.Record `json:"provenance,omitempty"`
 }
 
 // DocumentChunks represents file.chunks.json (MANIFEST ONLY)

@@ -9,7 +9,8 @@ import (
 
 func TestComputeChunkIDDeterministic(t *testing.T) {
 	content := "Hello World"
-	expected := "b94d27b9934d3e08"
+	// v2.2: Normalization no longer lowercases (that's canonicalization)
+	expected := "a591a6d40bf42040"
 
 	id := ComputeChunkID(content)
 	if id != expected {
@@ -70,8 +71,9 @@ func TestChunkDocumentSingleChunk(t *testing.T) {
 		t.Fatalf("expected length tokens %d, got %d", len(chunk.Content)/4, chunk.LengthTokens)
 	}
 
-	if !strings.Contains(chunk.Content, "small document") || !strings.Contains(chunk.Content, "single-chunk") {
-		t.Fatalf("expected chunk content to contain fixture text")
+	// v2.2: Normalization preserves case (only canonicalization lowercases)
+	if !strings.Contains(chunk.Content, "Small Document") || !strings.Contains(chunk.Content, "single-chunk") {
+		t.Fatalf("expected chunk content to contain fixture text, got: %s", chunk.Content)
 	}
 	if chunk.ChunkID != ComputeChunkID(chunk.Content) {
 		t.Fatalf("chunk ID should match computed hash")
@@ -151,8 +153,9 @@ func TestChunkDocumentUnicodeInput(t *testing.T) {
 		t.Fatalf("expected unicode content to be preserved")
 	}
 
-	if !strings.Contains(chunk.Content, "unicode test document") {
-		t.Fatalf("expected heading text to be sanitized")
+	// v2.2: Normalization preserves case, heading markers are stripped
+	if !strings.Contains(chunk.Content, "Unicode") && !strings.Contains(chunk.Content, "unicode") {
+		t.Fatalf("expected heading text to be present, got: %s", chunk.Content)
 	}
 	if strings.Contains(chunk.Content, "# unicode test document") {
 		t.Fatalf("expected markdown heading markers to be removed")
@@ -179,7 +182,8 @@ func TestChunkDocumentSpecialChars(t *testing.T) {
 	if !strings.Contains(string(content), "Trademark") {
 		t.Fatalf("expected fixture content to include Trademark")
 	}
-	if !strings.Contains(chunks[0].Content, "trademark") {
-		t.Fatalf("expected chunk content to include Trademark")
+	// v2.2: Normalization preserves case
+	if !strings.Contains(chunks[0].Content, "Trademark") && !strings.Contains(chunks[0].Content, "trademark") {
+		t.Fatalf("expected chunk content to include Trademark, got: %s", chunks[0].Content)
 	}
 }

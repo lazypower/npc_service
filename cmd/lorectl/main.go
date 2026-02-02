@@ -21,6 +21,9 @@ import (
 	"npc_service/internal/lorectl/phase0"
 	"npc_service/internal/lorectl/phase1"
 	"npc_service/internal/lorectl/phase2"
+	"npc_service/internal/lorectl/phase3"
+	"npc_service/internal/lorectl/phase4"
+	"npc_service/internal/lorectl/phase5"
 	"npc_service/internal/lorectl/resume"
 	"npc_service/internal/lorectl/retry"
 	"npc_service/internal/lorectl/ryr"
@@ -60,6 +63,9 @@ var (
 	runPhase0ForFile     = runPhase0File
 	runPhase1ForFile     = runPhase1File
 	runPhase2ForFile     = runPhase2File
+	runPhase3ForFile     = runPhase3File
+	runPhase4ForFile     = runPhase4File
+	runPhase5ForFile     = runPhase5File
 )
 
 func main() {
@@ -96,7 +102,7 @@ var runExtractionCmd = &cobra.Command{
 }
 
 var runPhaseCmd = &cobra.Command{
-	Use:   "phase <0|1|2> <path>",
+	Use:   "phase <0|1|2|3|4|5> <path>",
 	Short: "Run a specific phase",
 	Args:  cobra.ExactArgs(2),
 	RunE:  runPhase,
@@ -143,6 +149,42 @@ func handlePhase2Error(err error) {
 
 	log.Printf("Phase 2 error: %v\n", err)
 	exitFunc(exitcodes.ExitPhase2Failure)
+}
+
+func handlePhase3Error(err error) {
+	var outputErr phase3.OutputError
+	if errors.As(err, &outputErr) {
+		log.Printf("Phase 3 output error: %v\n", outputErr)
+		exitFunc(exitcodes.ExitPhase3Failure)
+		return
+	}
+
+	log.Printf("Phase 3 error: %v\n", err)
+	exitFunc(exitcodes.ExitPhase3Failure)
+}
+
+func handlePhase4Error(err error) {
+	var outputErr phase4.OutputError
+	if errors.As(err, &outputErr) {
+		log.Printf("Phase 4 output error: %v\n", outputErr)
+		exitFunc(exitcodes.ExitPhase4Failure)
+		return
+	}
+
+	log.Printf("Phase 4 error: %v\n", err)
+	exitFunc(exitcodes.ExitPhase4Failure)
+}
+
+func handlePhase5Error(err error) {
+	var outputErr phase5.OutputError
+	if errors.As(err, &outputErr) {
+		log.Printf("Phase 5 output error: %v\n", outputErr)
+		exitFunc(exitcodes.ExitPhase5Failure)
+		return
+	}
+
+	log.Printf("Phase 5 error: %v\n", err)
+	exitFunc(exitcodes.ExitPhase5Failure)
 }
 
 func retryPhase(cfg config.RetryConfig, phaseName string, fn func() error) error {
@@ -632,8 +674,14 @@ func runPhase(cmd *cobra.Command, args []string) error {
 		phaseRunner = runPhase1ForFile
 	case "2":
 		phaseRunner = runPhase2ForFile
+	case "3":
+		phaseRunner = runPhase3ForFile
+	case "4":
+		phaseRunner = runPhase4ForFile
+	case "5":
+		phaseRunner = runPhase5ForFile
 	default:
-		fmt.Printf("Invalid phase: %s (must be 0, 1, or 2)\n", phase)
+		fmt.Printf("Invalid phase: %s (must be 0, 1, 2, 3, 4, or 5)\n", phase)
 		exitFunc(exitcodes.ExitUsageError)
 		return nil
 	}
@@ -874,4 +922,168 @@ func runPhase2File(path string, cfg *config.Config) error {
 func runResume(cmd *cobra.Command, args []string) error {
 	// Resume is the same as runExtraction (resume logic is built-in)
 	return runExtraction(cmd, args)
+}
+
+// runPhase3File runs Phase 3 (Entity Classification) on a document
+func runPhase3File(path string, cfg *config.Config) error {
+	// Load all relations and claims from workspace
+	relations, err := phase3.LoadRelationsFromWorkspace(workspace.WorkspaceDir)
+	if err != nil {
+		log.Printf("Error loading relations: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	claims, err := phase3.LoadClaimsFromWorkspace(workspace.WorkspaceDir)
+	if err != nil {
+		log.Printf("Error loading claims: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	if len(relations) == 0 && len(claims) == 0 {
+		fmt.Printf("No relations or claims found in workspace. Run phases 0-2 first.\n")
+		return nil
+	}
+
+	fmt.Printf("Phase 3: Processing %d relations, %d claims...\n", len(relations), len(claims))
+
+	// Create LLM client for Phase 3
+	client := createLLMClient(cfg, "phase3")
+	ctx := context.Background()
+
+	// Build Phase 3 config
+	phase3Cfg := phase3.DefaultConfig()
+
+	var entities []phase3.Entity
+	runErr := retryPhase(cfg.Retries, "phase3", func() error {
+		result, err := phase3.RunPhase3(ctx, client, relations, claims, phase3Cfg)
+		if err != nil {
+			return err
+		}
+		entities = result
+		return nil
+	})
+	if runErr != nil {
+		handlePhase3Error(runErr)
+		return runErr
+	}
+
+	// Write entities output
+	if err := phase3.WriteEntitiesOutput(entities, path, workspace.WorkspaceDir); err != nil {
+		log.Printf("Write error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	// Print stats
+	stats := phase3.ComputeStats(entities)
+	fmt.Printf("Phase 3: Classified %d entities (%d total mentions)\n", stats.TotalEntities, stats.TotalMentions)
+	fmt.Printf("  Types: ")
+	for t, count := range stats.TypeCounts {
+		fmt.Printf("%s=%d ", t, count)
+	}
+	fmt.Printf("\n")
+
+	return nil
+}
+
+// runPhase4File runs Phase 4 (Entity Resolution) on a document
+func runPhase4File(path string, cfg *config.Config) error {
+	// Load entities from Phase 3 output
+	entities, err := phase4.LoadEntitiesFromPhase3(workspace.WorkspaceDir)
+	if err != nil {
+		log.Printf("Error loading Phase 3 entities: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	if len(entities) == 0 {
+		fmt.Printf("No entities found in workspace. Run phase 3 first.\n")
+		return nil
+	}
+
+	fmt.Printf("Phase 4: Resolving %d entities...\n", len(entities))
+
+	// Build Phase 4 config
+	phase4Cfg := phase4.DefaultConfig()
+
+	// Run Phase 4 without embeddings for now
+	// TODO: Add embedding service integration when available
+	resolved, stats := phase4.RunPhase4WithoutEmbeddings(entities, phase4Cfg)
+
+	// Write resolved entities output
+	if err := phase4.WriteResolvedEntitiesOutput(resolved, stats, workspace.WorkspaceDir); err != nil {
+		log.Printf("Write error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	// Print summary
+	summary := phase4.ComputeSummary(resolved)
+	fmt.Printf("Phase 4: Resolved to %d entities\n", summary.TotalResolved)
+	fmt.Printf("  Merged: %d clusters, Singletons: %d\n", stats.ClustersMerged, stats.Singletons)
+	fmt.Printf("  Types: ")
+	for t, count := range summary.TypeDistribution {
+		fmt.Printf("%s=%d ", t, count)
+	}
+	fmt.Printf("\n")
+	if summary.LargestCluster > 1 {
+		fmt.Printf("  Largest cluster: %d entities\n", summary.LargestCluster)
+	}
+
+	return nil
+}
+
+// runPhase5File runs Phase 5 (Knowledge Graph Construction) on a document
+func runPhase5File(path string, cfg *config.Config) error {
+	// Load all inputs from workspace
+	entities, claims, relations, err := phase5.LoadInputsFromWorkspace(workspace.WorkspaceDir)
+	if err != nil {
+		log.Printf("Error loading Phase 5 inputs: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	if len(entities) == 0 {
+		fmt.Printf("No resolved entities found in workspace. Run phase 4 first.\n")
+		return nil
+	}
+
+	fmt.Printf("Phase 5: Building knowledge graph from %d entities, %d claims, %d relations...\n",
+		len(entities), len(claims), len(relations))
+
+	// Build Phase 5 config
+	phase5Cfg := phase5.DefaultConfig()
+
+	// Run Phase 5
+	kg, stats, err := phase5.RunPhase5(entities, claims, relations, phase5Cfg)
+	if err != nil {
+		handlePhase5Error(err)
+		return err
+	}
+
+	// Write graph output
+	if err := phase5.WriteGraphOutput(kg, stats, workspace.WorkspaceDir, phase5Cfg.ExportFormats); err != nil {
+		log.Printf("Write error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	// Print summary
+	fmt.Printf("Phase 5: Knowledge graph constructed\n")
+	fmt.Printf("  Claims: %d (merged %d duplicates)\n", stats.OutputClaims, stats.ClaimsMerged)
+	fmt.Printf("  Relations: %d\n", stats.OutputRelations)
+	fmt.Printf("  Entities: %d\n", stats.OutputEntities)
+	fmt.Printf("  Entity links: %d\n", stats.EntityLinksAdded)
+	if stats.ConflictsFound > 0 {
+		fmt.Printf("  Conflicts: %d\n", stats.ConflictsFound)
+	}
+	fmt.Printf("  Entity types: ")
+	for t, count := range kg.ExtendedStats.EntityTypes {
+		fmt.Printf("%s=%d ", t, count)
+	}
+	fmt.Printf("\n")
+
+	return nil
 }

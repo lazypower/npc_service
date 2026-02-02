@@ -12,4 +12,7 @@ const (
 	ExitPhase2Failure        = 6
 	ExitMergeFailure         = 7
 	ExitDeterminismViolation = 8
+	ExitPhase3Failure        = 9  // Entity Classification
+	ExitPhase4Failure        = 10 // Entity Resolution
+	ExitPhase5Failure        = 11 // Graph Construction
 )
