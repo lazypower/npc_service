@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 )
 
@@ -79,10 +80,12 @@ type GenerateRequest struct {
 
 // GenerateResponse represents an LLM generation response
 type GenerateResponse struct {
-	Text     string `json:"text"`
-	Response string `json:"response"`
-	Model    string `json:"model"`
-	Tokens   int    `json:"tokens"`
+	Text       string `json:"text"`
+	Response   string `json:"response"`
+	Model      string `json:"model"`
+	Tokens     int    `json:"tokens"`
+	DoneReason string `json:"done_reason,omitempty"` // "stop", "length", etc.
+	Thinking   string `json:"thinking,omitempty"`    // qwen3 thinking mode content
 }
 
 // Generate sends a prompt to the LLM and returns the response
@@ -93,14 +96,22 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		temperature = 0.0
 	}
 
+	// Disable qwen3's "thinking mode" to prevent token exhaustion on reasoning
+	// before producing output. Add /no_think suffix to prompts for qwen3 models.
+	effectivePrompt := prompt
+	if strings.Contains(strings.ToLower(c.Model), "qwen3") {
+		effectivePrompt = prompt + " /no_think"
+	}
+
+	// Use 4000 tokens to give headroom for complex extraction tasks
 	req := GenerateRequest{
 		Model:  c.Model,
-		Prompt: prompt,
+		Prompt: effectivePrompt,
 		Options: GenerateOptions{
 			Temperature: temperature,
 			TopP:        1.0,
 			Seed:        c.Seed,
-			NumPredict:  2000,
+			NumPredict:  4000,
 		},
 		Stream: false,
 	}
@@ -170,6 +181,14 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	}
 	if genResp.Response != "" {
 		return genResp.Response, nil
+	}
+
+	// Provide more informative error when model exhausts tokens during thinking
+	if genResp.DoneReason == "length" && genResp.Thinking != "" {
+		return "", fmt.Errorf("empty LLM response: model exhausted %d tokens during thinking phase (done_reason=length)", req.Options.NumPredict)
+	}
+	if genResp.DoneReason == "length" {
+		return "", fmt.Errorf("empty LLM response: token limit reached (done_reason=length)")
 	}
 
 	return "", fmt.Errorf("empty LLM response")

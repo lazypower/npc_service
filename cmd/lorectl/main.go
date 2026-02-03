@@ -663,10 +663,12 @@ func runExtractionFile(path string, cfg *config.Config) error {
 			// Create LLM client for Phase 1
 			client := createLLMClient(cfg, "phase1")
 			var claims []models.Claim
+			var phase1Failures []models.FailedClaim
 			runErr := retryPhase(cfg.Retries, "phase1", func() error {
 				// Phase 10.1: Use Phase 1 with noun hint resolution
 				// Phase 10.2: Pass context config for context window extraction
-				result, err := phase1.RunPhase1WithMetadata(ctx, client, chk, chunkMeta, contextwindow.Config{
+				// Use queue-based parsing to collect failures instead of failing entirely
+				parseResult, err := phase1.RunPhase1WithMetadataAndQueue(ctx, client, chk, chunkMeta, contextwindow.Config{
 					Enabled:   cfg.Context.Enabled,
 					PreBytes:  cfg.Context.PreBytes,
 					PostBytes: cfg.Context.PostBytes,
@@ -674,7 +676,8 @@ func runExtractionFile(path string, cfg *config.Config) error {
 				if err != nil {
 					return err
 				}
-				claims = result
+				claims = parseResult.Claims
+				phase1Failures = parseResult.Failures
 				return nil
 			})
 			if runErr != nil {
@@ -687,7 +690,18 @@ func runExtractionFile(path string, cfg *config.Config) error {
 				return err
 			}
 
-			fmt.Printf("  Phase 1: extracted %d claims\n", len(claims))
+			// Persist any failed claims to the queue for later review/reprocessing
+			if len(phase1Failures) > 0 {
+				if err := workspace.AppendFailedClaims(phase1Failures); err != nil {
+					log.Printf("Warning: Failed to persist failed claims queue: %v", err)
+				}
+			}
+
+			fmt.Printf("  Phase 1: extracted %d claims", len(claims))
+			if len(phase1Failures) > 0 {
+				fmt.Printf(" (%d queued for review)", len(phase1Failures))
+			}
+			fmt.Printf("\n")
 			status.Phase1Complete = true
 			status.HasClaims = len(claims) > 0
 		} else {
@@ -721,6 +735,7 @@ func runExtractionFile(path string, cfg *config.Config) error {
 			var relations []models.Relation
 			var ryrMeta *models.RYRMetadata
 
+			var phase2Failures []models.FailedRelation
 			runErr := retryPhase(cfg.Retries, "phase2", func() error {
 				// Phase 10.2: Pass context config for context window extraction
 				contextCfg := contextwindow.Config{
@@ -728,15 +743,17 @@ func runExtractionFile(path string, cfg *config.Config) error {
 					PreBytes:  cfg.Context.PreBytes,
 					PostBytes: cfg.Context.PostBytes,
 				}
-				result, err := phase2.RunPhase2(ctx, client, chk, claims, chunkMeta, contextCfg)
+				// Use queue-based parsing to collect failures instead of failing entirely
+				parseResult, err := phase2.RunPhase2WithQueue(ctx, client, chk, claims, chunkMeta, contextCfg)
 				if err != nil {
 					return err
 				}
+				phase2Failures = parseResult.Failures
 
 				// Phase 10.1: Apply RYR checking if enabled
 				if ryrCalc != nil {
 					finalRelations, finalRYRMeta, ryrErr := ryrCalc.RetryPhase2(
-						ctx, client, chk, claims, result,
+						ctx, client, chk, claims, parseResult.Relations,
 						func(ctx context.Context, llmClient ryr.LLMClient, chunk models.Chunk, claims []models.Claim) ([]models.Relation, error) {
 							return phase2.RunPhase2(ctx, llmClient, chunk, claims, chunkMeta, contextCfg)
 						},
@@ -747,13 +764,20 @@ func runExtractionFile(path string, cfg *config.Config) error {
 					relations = finalRelations
 					ryrMeta = finalRYRMeta
 				} else {
-					relations = result
+					relations = parseResult.Relations
 				}
 
 				return nil
 			})
 			if runErr != nil {
 				handlePhase2Error(runErr)
+			}
+
+			// Persist any failed relations to the queue for later review/reprocessing
+			if len(phase2Failures) > 0 {
+				if err := workspace.AppendFailedRelations(phase2Failures); err != nil {
+					log.Printf("Warning: Failed to persist failed relations queue: %v", err)
+				}
 			}
 
 			if err := workspace.WriteRelations(chk.ChunkID, relations); err != nil {
@@ -770,6 +794,9 @@ func runExtractionFile(path string, cfg *config.Config) error {
 			}
 
 			fmt.Printf("  Phase 2: extracted %d relations", len(relations))
+			if len(phase2Failures) > 0 {
+				fmt.Printf(" (%d queued for review)", len(phase2Failures))
+			}
 			if ryrMeta != nil {
 				fmt.Printf(" (RYR=%.3f, attempts=%d)", ryrMeta.RYR, ryrMeta.Attempts)
 				if ryrMeta.LowConfidence {
@@ -933,8 +960,10 @@ func runPhase1File(path string, cfg *config.Config) error {
 		}
 
 		var claims []models.Claim
+		var phase1Failures []models.FailedClaim
 		runErr := retryPhase(cfg.Retries, "phase1", func() error {
-			result, err := phase1.RunPhase1WithMetadata(ctx, client, chk, chunkMeta, contextwindow.Config{
+			// Use queue-based parsing to collect failures instead of failing entirely
+			parseResult, err := phase1.RunPhase1WithMetadataAndQueue(ctx, client, chk, chunkMeta, contextwindow.Config{
 				Enabled:   cfg.Context.Enabled,
 				PreBytes:  cfg.Context.PreBytes,
 				PostBytes: cfg.Context.PostBytes,
@@ -942,7 +971,8 @@ func runPhase1File(path string, cfg *config.Config) error {
 			if err != nil {
 				return err
 			}
-			claims = result
+			claims = parseResult.Claims
+			phase1Failures = parseResult.Failures
 			return nil
 		})
 		if runErr != nil {
@@ -955,7 +985,18 @@ func runPhase1File(path string, cfg *config.Config) error {
 			return err
 		}
 
-		fmt.Printf("  Phase 1: extracted %d claims\n", len(claims))
+		// Persist any failed claims to the queue for later review/reprocessing
+		if len(phase1Failures) > 0 {
+			if err := workspace.AppendFailedClaims(phase1Failures); err != nil {
+				log.Printf("Warning: Failed to persist failed claims queue: %v", err)
+			}
+		}
+
+		fmt.Printf("  Phase 1: extracted %d claims", len(claims))
+		if len(phase1Failures) > 0 {
+			fmt.Printf(" (%d queued for review)", len(phase1Failures))
+		}
+		fmt.Printf("\n")
 	}
 
 	return nil
@@ -1012,17 +1053,20 @@ func runPhase2File(path string, cfg *config.Config) error {
 		}
 
 		var relations []models.Relation
+		var phase2Failures []models.FailedRelation
 		runErr := retryPhase(cfg.Retries, "phase2", func() error {
 			contextCfg := contextwindow.Config{
 				Enabled:   cfg.Context.Enabled,
 				PreBytes:  cfg.Context.PreBytes,
 				PostBytes: cfg.Context.PostBytes,
 			}
-			result, err := phase2.RunPhase2(ctx, client, chk, claims, chunkMeta, contextCfg)
+			// Use queue-based parsing to collect failures instead of failing entirely
+			parseResult, err := phase2.RunPhase2WithQueue(ctx, client, chk, claims, chunkMeta, contextCfg)
 			if err != nil {
 				return err
 			}
-			relations = result
+			relations = parseResult.Relations
+			phase2Failures = parseResult.Failures
 			return nil
 		})
 		if runErr != nil {
@@ -1035,7 +1079,18 @@ func runPhase2File(path string, cfg *config.Config) error {
 			return err
 		}
 
-		fmt.Printf("  Phase 2: extracted %d relations\n", len(relations))
+		// Persist any failed relations to the queue for later review/reprocessing
+		if len(phase2Failures) > 0 {
+			if err := workspace.AppendFailedRelations(phase2Failures); err != nil {
+				log.Printf("Warning: Failed to persist failed relations queue: %v", err)
+			}
+		}
+
+		fmt.Printf("  Phase 2: extracted %d relations", len(relations))
+		if len(phase2Failures) > 0 {
+			fmt.Printf(" (%d queued for review)", len(phase2Failures))
+		}
+		fmt.Printf("\n")
 
 	}
 
