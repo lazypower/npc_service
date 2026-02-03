@@ -1,42 +1,117 @@
-# lorectl configuration example (Phase 10.1)
+# Example lorectl configuration file
+# Copy to lorectl.yaml or ~/.config/lorectl/config.yaml
+
+# =============================================================================
+# Recommended Model Configuration (tested with Ollama)
+# =============================================================================
+# Phase 0 (eligibility): qwen3:8b - Good at identifying extractable content
+# Phase 1 (claims):      qwen3:8b - Good at claim extraction (uses fuzzy matching)
+# Phase 2 (relations):   mistral-small3.1 - Excellent format adherence
+# Phases 3-5:            llama3:8b - Reliable entity classification
+#
+# Required models: ollama pull qwen3:8b mistral-small3.1 llama3:8b
+# =============================================================================
 
 llm:
-  base_url: http://localhost:11434
+  base_url: "http://localhost:11434/api"
   api_key: ""
-  model: llama3
-  timeout: 60s
-  temperature: 0.0
+  model: "llama3:8b"        # Base model for phases 3-5 (entity classification)
+  timeout: "300s"
+  temperature: 0
+  seed: 42                  # Fixed seed for reproducible outputs
+
+phases:
+  phase0:
+    model: "qwen3:8b"       # Good at eligibility detection
+    timeout: "120s"
+    seed: 42
+    temperature: 0
+  phase1:
+    model: "qwen3:8b"       # Good at claim extraction (fuzzy matching handles paraphrasing)
+    timeout: "300s"
+    seed: 42
+    temperature: 0
+  phase2:
+    model: "mistral-small3.1"  # Excellent at following exact output format
+    timeout: "300s"
+    seed: 42
+    temperature: 0
 
 chunking:
   max_tokens: 3500
 
 workspace:
-  path: ./workspace
+  path: "./workspace"
   force: false
 
 retries:
-  enabled: false
-  max_attempts: 5
+  enabled: true
+  max_attempts: 3
   backoff_initial_ms: 200
   backoff_multiplier: 1.5
 
-# Phase 10.1: Relation Quality Heuristic
+# Phase 10.1: Relation yield ratio quality heuristics
 relation_quality:
   enabled: true
-  min_relation_yield_ratio: 0.10  # Threshold for RYR (relations/claims)
-  low_yield_retry_attempts: 3     # Max retries on low RYR
-  fallback_model: ""              # Optional fallback model (e.g., "gpt-4")
-  fallback_enabled: false         # Enable fallback model on exhaustion
+  min_relation_yield_ratio: 0.10  # Minimum relations/claims ratio
+  low_yield_retry_attempts: 3     # Retries before fallback
+  fallback_model: ""              # Model to use if primary fails
+  fallback_enabled: false
 
-# Per-phase LLM overrides (optional)
-phases:
-  phase0:
-    model: llama3
-  phase1:
-    model: llama3
-  phase2:
-    model: llama3
-    # Example: Use stronger model for Phase 2
-    # model: gpt-4
-    # base_url: https://api.openai.com/v1
-    # api_key: sk-...
+# Phase 10.2: Context window extraction for claims
+context:
+  enabled: true
+  pre_bytes: 80   # Bytes before anchor to include
+  post_bytes: 80  # Bytes after anchor to include
+
+# =============================================================================
+# v2.2 Configuration Sections
+# =============================================================================
+
+# v2.2 M1: Text normalization settings
+normalization:
+  mode: "v2.2"           # Normalization mode
+  collapse_spaces: true  # Fold 3+ newlines to 2
+  preserve_code: true    # Preserve code block sentinels
+  version: "v2.2.0"      # Normalizer version (used for cache invalidation)
+
+# v2.2 M3: Embedding provider settings
+embedding:
+  provider: "ollama"                    # Provider: "ollama" or "openai"
+  model_id: "nomic-embed-text"          # Embedding model identifier
+  base_url: "http://localhost:11434"    # API base URL
+  api_key: ""                           # API key (required for OpenAI)
+  dimensions: 768                       # Expected vector dimensions
+  batch_size: 32                        # Texts per batch request
+  cache_enabled: true                   # Enable embedding caching
+  cache_dir: ""                         # Custom cache dir (default: workspace/embeddings/)
+
+# v2.2 M4: Candidate pair generation settings
+candidates:
+  locality_window: 3         # ±N chunk window for locality bias
+  similarity_threshold: 0.75 # Min cosine similarity for semantic candidates
+  top_k: 15                  # Max neighbors per claim
+  max_pairs_per_doc: 500     # Hard cap on candidate pairs per document
+  include_locality: true     # Enable locality-based candidate generation
+  include_semantic: true     # Enable semantic kNN candidate generation
+
+# v2.2 M5: Caching settings
+cache:
+  llm_enabled: true       # Enable LLM response caching
+  embedding_enabled: true # Enable embedding caching
+  dir: ""                 # Custom cache dir (default: workspace/cache/)
+  ttl_seconds: 0          # Cache TTL in seconds (0 = no expiry)
+
+# v2.2 M6: Graph assembly settings
+graph:
+  deduplication_enabled: true        # Enable claim deduplication
+  claim_similarity_threshold: 0.92   # Token Jaccard threshold for claim dedup
+  evidence_similarity_threshold: 0.85 # Trigram Jaccard threshold for evidence dedup
+  conflict_detection_enabled: true   # Enable contradiction detection
+  conflict_embedding_similarity: 0.85 # Embedding similarity for conflict detection
+  recompute_ids: true                # Regenerate claim/relation IDs using v2.2 algorithm
+
+# v2.2 M5: Prompt version tracking (used for cache invalidation)
+prompts:
+  claim_version: "v2.2.0"    # Claim extraction prompt version
+  relation_version: "v2.2.0" # Relation confirmation prompt version
