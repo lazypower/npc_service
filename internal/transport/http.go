@@ -72,11 +72,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Store.Touch(req.SessionID, req.NPC)
 
-	// Append user turn
-	ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-		Role: "user",
-		Text: req.Message,
-	})
+	// NOTE: User turn is appended by executor, not here, to avoid duplication
 
 	// Plan the route
 	plan, err := h.Router.Plan(router.RouteRequest{
@@ -113,11 +109,8 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only save context if LLM generation succeeded
+	// NOTE: Turns are appended by executor, not here, to avoid duplication
 	if err == nil && fullResponse != "" {
-		ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-			Role: "npc",
-			Text: fullResponse,
-		})
 		h.Store.Put(req.SessionID, req.NPC, ctxObj)
 
 		// Optionally generate TTS audio file (disabled until Phase 8 Step 12)

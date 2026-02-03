@@ -27,6 +27,7 @@ type NPCMessageHandler struct {
 
 type npcMessageRequest struct {
 	SessionID string `json:"session_id"`
+	NPCID     string `json:"npc_id"`
 	Text      string `json:"text"`
 }
 
@@ -54,20 +55,22 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session_id is required", http.StatusBadRequest)
 		return
 	}
+	if req.NPCID == "" {
+		http.Error(w, "npc_id is required", http.StatusBadRequest)
+		return
+	}
 	if req.Text == "" {
 		http.Error(w, "text is required", http.StatusBadRequest)
 		return
 	}
 
-	// Use first available NPC (or make it configurable via query param)
-	// For now, we'll use the first NPC in the registry
-	personas := h.Reg.List()
-	if len(personas) == 0 {
-		http.Error(w, "No NPCs available", http.StatusInternalServerError)
+	// Look up the requested NPC
+	persona, ok := h.Reg.Get(req.NPCID)
+	if !ok {
+		http.Error(w, "NPC not found: "+req.NPCID, http.StatusNotFound)
 		return
 	}
-	npcID := personas[0].ID
-	persona := personas[0]
+	npcID := persona.ID
 
 	// Fetch or create session context
 	ctxObj, ok := h.Store.Get(req.SessionID, npcID)
@@ -80,11 +83,7 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Store.Touch(req.SessionID, npcID)
 
-	// Append user turn
-	ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-		Role: "user",
-		Text: req.Text,
-	})
+	// NOTE: User turn is appended by executor, not here, to avoid duplication
 
 	// Plan the route
 	plan, err := h.Router.Plan(router.RouteRequest{
@@ -119,12 +118,9 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only save context if LLM generation succeeded
+	// Save context if LLM generation succeeded
+	// NOTE: Turns are appended by executor, not here, to avoid duplication
 	if fullResponse != "" {
-		ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-			Role: "npc",
-			Text: fullResponse,
-		})
 		h.Store.Put(req.SessionID, npcID, ctxObj)
 	}
 

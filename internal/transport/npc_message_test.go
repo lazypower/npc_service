@@ -46,6 +46,7 @@ You are a test NPC`
 	// Create request
 	reqBody := npcMessageRequest{
 		SessionID: "test-session",
+		NPCID:     "test-npc",
 		Text:      "Hello!",
 	}
 	bodyBytes, _ := json.Marshal(reqBody)
@@ -109,14 +110,14 @@ Test persona`
 	sessionID := "persist-test"
 
 	// First request
-	reqBody1 := npcMessageRequest{SessionID: sessionID, Text: "First message"}
+	reqBody1 := npcMessageRequest{SessionID: sessionID, NPCID: "npc1", Text: "First message"}
 	bodyBytes1, _ := json.Marshal(reqBody1)
 	req1 := httptest.NewRequest(http.MethodPost, "/npc/message", bytes.NewReader(bodyBytes1))
 	w1 := httptest.NewRecorder()
 	handler.ServeHTTP(w1, req1)
 
 	// Second request (same session)
-	reqBody2 := npcMessageRequest{SessionID: sessionID, Text: "Second message"}
+	reqBody2 := npcMessageRequest{SessionID: sessionID, NPCID: "npc1", Text: "Second message"}
 	bodyBytes2, _ := json.Marshal(reqBody2)
 	req2 := httptest.NewRequest(http.MethodPost, "/npc/message", bytes.NewReader(bodyBytes2))
 	w2 := httptest.NewRecorder()
@@ -153,13 +154,19 @@ func TestNPCMessageHandler_MissingFields(t *testing.T) {
 	}{
 		{
 			name:       "missing session_id",
-			body:       `{"text":"hello"}`,
+			body:       `{"npc_id":"test","text":"hello"}`,
 			wantStatus: http.StatusBadRequest,
 			wantError:  "session_id is required",
 		},
 		{
+			name:       "missing npc_id",
+			body:       `{"session_id":"test","text":"hello"}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "npc_id is required",
+		},
+		{
 			name:       "missing text",
-			body:       `{"session_id":"test"}`,
+			body:       `{"session_id":"test","npc_id":"test"}`,
 			wantStatus: http.StatusBadRequest,
 			wantError:  "text is required",
 		},

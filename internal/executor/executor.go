@@ -71,11 +71,9 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 	var deltaEmitted atomic.Bool
 	var firstErr error
 
-	// STEP 1: Append user turn so shaper + classifiers see it
-	req.Session.RecentTurns = append(req.Session.RecentTurns, npc.Turn{
-		Role: "user",
-		Text: req.UserMessage,
-	})
+	// NOTE: User turn is NOT added here. It's added after successful LLM generation
+	// to avoid duplication. The shaper and buildWindow() handle the current message
+	// via the userMsg parameter, not via turns.
 
 	wrappedCallback := func(delta string) error {
 		deltaEmitted.Store(true)
@@ -134,11 +132,10 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 				// Worker still running or will finish later — don't block streaming
 			}
 
-			// STEP: Append NPC turn BEFORE post-classifier
-			req.Session.RecentTurns = append(req.Session.RecentTurns, npc.Turn{
-				Role: "npc",
-				Text: full,
-			})
+			// STEP: Append BOTH turns after successful generation (thread-safe)
+			// User turn first, then NPC turn, to maintain chronological order
+			req.Session.AddTurn("user", req.UserMessage, 0)
+			req.Session.AddTurn("npc", full, 0)
 
 			if e.postQueue != nil {
 				window := buildWindow(req.Session, req.UserMessage)
