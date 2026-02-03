@@ -24,6 +24,7 @@ type Client struct {
 	Model       string
 	APIKey      string
 	Temperature float64
+	Seed        *int
 	HTTPClient  *http.Client
 	Debug       bool
 }
@@ -38,6 +39,7 @@ type Config struct {
 	Timeout     time.Duration
 	Debug       bool
 	Temperature float64
+	Seed        *int
 }
 
 // NewClient creates a new LLM client
@@ -51,6 +53,7 @@ func NewClient(cfg Config) *Client {
 		Model:       cfg.Model,
 		APIKey:      cfg.APIKey,
 		Temperature: cfg.Temperature,
+		Seed:        cfg.Seed,
 		Debug:       cfg.Debug,
 		HTTPClient: &http.Client{
 			Timeout: cfg.Timeout,
@@ -58,14 +61,20 @@ func NewClient(cfg Config) *Client {
 	}
 }
 
-// GenerateRequest represents an LLM generation request
-type GenerateRequest struct {
-	Model       string  `json:"model"`
-	Prompt      string  `json:"prompt"`
+// GenerateOptions represents Ollama's options object
+type GenerateOptions struct {
 	Temperature float64 `json:"temperature"`
 	TopP        float64 `json:"top_p"`
-	MaxTokens   int     `json:"max_tokens,omitempty"`
-	Stream      bool    `json:"stream"`
+	Seed        *int    `json:"seed,omitempty"`
+	NumPredict  int     `json:"num_predict,omitempty"`
+}
+
+// GenerateRequest represents an LLM generation request
+type GenerateRequest struct {
+	Model   string          `json:"model"`
+	Prompt  string          `json:"prompt"`
+	Options GenerateOptions `json:"options"`
+	Stream  bool            `json:"stream"`
 }
 
 // GenerateResponse represents an LLM generation response
@@ -85,12 +94,15 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	}
 
 	req := GenerateRequest{
-		Model:       c.Model,
-		Prompt:      prompt,
-		Temperature: temperature,
-		TopP:        1.0,
-		MaxTokens:   2000,
-		Stream:      false,
+		Model:  c.Model,
+		Prompt: prompt,
+		Options: GenerateOptions{
+			Temperature: temperature,
+			TopP:        1.0,
+			Seed:        c.Seed,
+			NumPredict:  2000,
+		},
+		Stream: false,
 	}
 
 	body, err := json.Marshal(req)

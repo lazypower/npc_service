@@ -15,6 +15,7 @@ import (
 	"npc_service/internal/lorectl/config"
 	contextwindow "npc_service/internal/lorectl/context"
 	"npc_service/internal/lorectl/exitcodes"
+	"npc_service/internal/lorectl/export/loreengine"
 	"npc_service/internal/lorectl/llm"
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/paths"
@@ -52,7 +53,10 @@ var (
 	contextEnabledFlag   bool
 	contextPreFlag       int
 	contextPostFlag      int
-	version              = "dev"
+	// Phase 6: Export flags
+	exportOutputDir string
+	exportWorld     string
+	version         = "dev"
 	exitFunc             = os.Exit
 	resolveTargets       = paths.ResolveTargets
 	logProgress          = paths.LogProgress
@@ -113,6 +117,47 @@ var resumeCmd = &cobra.Command{
 	Short: "Resume extraction from last checkpoint",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runResume,
+}
+
+var exportCmd = &cobra.Command{
+	Use:   "export",
+	Short: "Export graph to various formats",
+}
+
+var exportLoreengineCmd = &cobra.Command{
+	Use:   "loreengine",
+	Short: "Export graph to loreengine entity YAML files",
+	Long: `Export the Phase 5 knowledge graph to loreengine entity format.
+
+This produces YAML files in data/entities/ (or custom output dir) that can be
+loaded by the NPC router for knowledge injection.
+
+Example:
+  lorectl export loreengine
+  lorectl export loreengine --output data/entities --world thren`,
+	RunE: runExportLoreengine,
+}
+
+var buildCmd = &cobra.Command{
+	Use:   "build <path>",
+	Short: "Run full extraction pipeline (phases 0-5)",
+	Long: `Run the complete lore extraction pipeline from start to finish.
+
+This command runs all phases in sequence:
+  Phase 0: Document chunking
+  Phase 1: Claim extraction
+  Phase 2: Entity resolution
+  Phase 3: Relation extraction
+  Phase 4: Relation confirmation
+  Phase 5: Graph assembly
+
+After completion, use 'lorectl export loreengine' to export entities.
+
+Example:
+  lorectl build docs/lore/world-history.md
+  lorectl build docs/lore/ --force`,
+	Args: cobra.ExactArgs(1),
+	RunE: runBuild,
 }
 
 func handlePhase0Error(err error) {
@@ -253,6 +298,7 @@ func createLLMClient(cfg *config.Config, phase string) *llm.Client {
 		Timeout:     llmCfg.Timeout,
 		Debug:       debugFlag,
 		Temperature: llmCfg.Temperature,
+		Seed:        llmCfg.Seed,
 	})
 }
 
@@ -336,13 +382,21 @@ func init() {
 
 	rootCmd.SetVersionTemplate("lorectl {{.Version}}\n")
 
+	// Phase 6: Export flags
+	exportLoreengineCmd.Flags().StringVar(&exportOutputDir, "output", "data/entities", "Output directory for entity files")
+	exportLoreengineCmd.Flags().StringVar(&exportWorld, "world", "default", "Default world value for entities")
+
 	// Add subcommands
 	rootCmd.AddCommand(chunkCmd)
 	rootCmd.AddCommand(runCmd)
 	rootCmd.AddCommand(resumeCmd)
+	rootCmd.AddCommand(exportCmd)
+	rootCmd.AddCommand(buildCmd)
 
 	runCmd.AddCommand(runExtractionCmd)
 	runCmd.AddCommand(runPhaseCmd)
+
+	exportCmd.AddCommand(exportLoreengineCmd)
 }
 
 // runChunk implements the chunk command
@@ -452,6 +506,76 @@ func runExtraction(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("\nPhase 0-2 complete with Phase 10.1 enhancements (dual-pass metadata + RYR quality checking).\n")
+	return nil
+}
+
+// runBuild runs the full extraction pipeline (phases 0-5)
+func runBuild(cmd *cobra.Command, args []string) error {
+	inputPath := args[0]
+
+	// Load configuration
+	cfg, err := loadConfigFunc()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceFunc(cfg); err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	targets, err := resolveTargets(inputPath)
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	fmt.Printf("Building knowledge graph from %d document(s)...\n\n", len(targets))
+
+	// Phases 0-2: Per-file extraction (Chunking, Claim Extraction, Entity Resolution)
+	fmt.Printf("=== Phases 0-2: Extraction (per-file) ===\n")
+	for i, target := range targets {
+		logProgress(i+1, len(targets), target)
+		if err := runExtractionForFile(target, cfg); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("\nPhases 0-2 complete.\n\n")
+
+	// Phases 3-5: Workspace-wide processing (run once on accumulated data)
+	// Use first target as reference path (phases 3-5 operate on workspace, not individual files)
+	refPath := targets[0]
+
+	// Phase 3: Relation Extraction (workspace-wide)
+	fmt.Printf("=== Phase 3: Relation Extraction (workspace) ===\n")
+	if err := runPhase3ForFile(refPath, cfg); err != nil {
+		return err
+	}
+	fmt.Printf("Phase 3 complete.\n\n")
+
+	// Phase 4: Relation Confirmation (workspace-wide)
+	fmt.Printf("=== Phase 4: Relation Confirmation (workspace) ===\n")
+	if err := runPhase4ForFile(refPath, cfg); err != nil {
+		return err
+	}
+	fmt.Printf("Phase 4 complete.\n\n")
+
+	// Phase 5: Graph Assembly (workspace-wide)
+	fmt.Printf("=== Phase 5: Graph Assembly (workspace) ===\n")
+	if err := runPhase5ForFile(refPath, cfg); err != nil {
+		return err
+	}
+	fmt.Printf("Phase 5 complete.\n\n")
+
+	fmt.Printf("=== Build Complete ===\n")
+	fmt.Printf("Knowledge graph written to: %s/graph.json\n", workspace.WorkspaceDir)
+	fmt.Printf("\nNext step: lorectl export loreengine --output data/entities\n")
+
 	return nil
 }
 
@@ -1084,6 +1208,52 @@ func runPhase5File(path string, cfg *config.Config) error {
 		fmt.Printf("%s=%d ", t, count)
 	}
 	fmt.Printf("\n")
+
+	return nil
+}
+
+// runExportLoreengine exports the graph to loreengine entity format
+func runExportLoreengine(cmd *cobra.Command, args []string) error {
+	// Load configuration
+	cfg, err := loadConfigFunc()
+	if err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitUsageError)
+		return err
+	}
+
+	// Initialize workspace with config
+	if err := initWorkspaceFunc(cfg); err != nil {
+		log.Printf("Error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	fmt.Printf("Exporting knowledge graph to loreengine format...\n")
+	fmt.Printf("  Workspace: %s\n", workspace.WorkspaceDir)
+	fmt.Printf("  Output: %s\n", exportOutputDir)
+	fmt.Printf("  World: %s\n", exportWorld)
+
+	stats, err := loreengine.ExportWithDefaults(workspace.WorkspaceDir, exportOutputDir, exportWorld)
+	if err != nil {
+		log.Printf("Export error: %v\n", err)
+		exitFunc(exitcodes.ExitFilesystemError)
+		return err
+	}
+
+	fmt.Printf("\nExport complete:\n")
+	fmt.Printf("  Entities exported: %d\n", stats.EntitiesExported)
+	fmt.Printf("  Facts exported: %d\n", stats.FactsExported)
+	fmt.Printf("  Relations exported: %d\n", stats.RelationsExported)
+	if stats.EntitiesSkipped > 0 {
+		fmt.Printf("  Entities skipped (orphan): %d\n", stats.EntitiesSkipped)
+	}
+	if len(stats.Errors) > 0 {
+		fmt.Printf("  Warnings: %d\n", len(stats.Errors))
+		for _, e := range stats.Errors {
+			fmt.Printf("    - %s\n", e)
+		}
+	}
 
 	return nil
 }

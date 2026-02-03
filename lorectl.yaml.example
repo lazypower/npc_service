@@ -2,11 +2,12 @@
 # Copy to lorectl.yaml or ~/.config/lorectl/config.yaml
 
 llm:
-  base_url: "http://localhost:11434"
+  base_url: "http://localhost:11434/api"
   api_key: ""
-  model: "llama3"
+  model: "llama3:8b"
   timeout: "60s"
   temperature: 0.0
+  seed: 42  # Fixed seed for reproducible outputs
 
 phases:
   # Optional per-phase overrides

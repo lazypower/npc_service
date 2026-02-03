@@ -43,6 +43,11 @@ func New(cfg config.ContextConfig, tokenizer Tokenizer, summarizer Summarizer) *
 	}
 }
 
+// MaxContextTokens returns the configured maximum context token budget.
+func (s *Shaper) MaxContextTokens() int {
+	return s.config.MaxContextTokens
+}
+
 // Shape applies context shaping to the session.
 // It compacts older turns into a summary if needed to stay within token budget.
 //
@@ -62,6 +67,18 @@ func New(cfg config.ContextConfig, tokenizer Tokenizer, summarizer Summarizer) *
 //   - ErrContextTooLarge if persona + userMsg alone exceed budget
 //   - Other errors from summarizer
 func (s *Shaper) Shape(ctx context.Context, session *npc.SessionContext, persona, userMsg string) error {
+	return s.ShapeWithBudget(ctx, session, persona, userMsg, s.config.MaxContextTokens)
+}
+
+// ShapeWithBudget applies context shaping with a custom token budget.
+// Use this when knowledge middleware has reserved part of the total budget.
+// If budgetOverride <= 0, falls back to the configured MaxContextTokens.
+func (s *Shaper) ShapeWithBudget(ctx context.Context, session *npc.SessionContext, persona, userMsg string, budgetOverride int) error {
+	maxTokens := budgetOverride
+	if maxTokens <= 0 {
+		maxTokens = s.config.MaxContextTokens
+	}
+
 	// Calculate initial token budget
 	turns := session.GetTurns()
 	summary, _ := session.GetSummary()
@@ -69,7 +86,7 @@ func (s *Shaper) Shape(ctx context.Context, session *npc.SessionContext, persona
 	initialBudget := CalculateBudget(persona, summary, turns, userMsg, s.tokenizer)
 
 	// Check if compaction needed
-	if !IsOverBudget(initialBudget, s.config.MaxContextTokens) {
+	if !IsOverBudget(initialBudget, maxTokens) {
 		// Under budget, no compaction needed
 		return nil
 	}
@@ -86,7 +103,7 @@ func (s *Shaper) Shape(ctx context.Context, session *npc.SessionContext, persona
 			initialBudget.RawTurns,
 			initialBudget.UserMessage,
 			initialBudget.Total,
-			s.config.MaxContextTokens)
+			maxTokens)
 	}
 
 	olderTurns := session.GetOlderTurns(s.config.RawTurns)
@@ -135,7 +152,7 @@ func (s *Shaper) Shape(ctx context.Context, session *npc.SessionContext, persona
 		initialBudget.Total, finalBudget.Total, len(olderTurns), len(remainingTurns), wasTruncated)
 
 	// CRITICAL: Enforce hard cap
-	if IsOverBudget(finalBudget, s.config.MaxContextTokens) {
+	if IsOverBudget(finalBudget, maxTokens) {
 		// Still over budget after compaction
 		// Check if we can drop more turns (beyond raw tail)
 		if s.config.RawTurns > 0 && len(remainingTurns) > 1 {
@@ -144,7 +161,7 @@ func (s *Shaper) Shape(ctx context.Context, session *npc.SessionContext, persona
 			return fmt.Errorf("%w: after compaction still %d > %d (persona=%d summary=%d raw=%d user=%d)",
 				ErrContextTooLarge,
 				finalBudget.Total,
-				s.config.MaxContextTokens,
+				maxTokens,
 				finalBudget.Persona,
 				finalBudget.Summary,
 				finalBudget.RawTurns,

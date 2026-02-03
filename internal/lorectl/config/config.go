@@ -64,6 +64,7 @@ type LLMConfig struct {
 	Model       string        `mapstructure:"model"`
 	Timeout     time.Duration `mapstructure:"timeout"`
 	Temperature float64       `mapstructure:"temperature"`
+	Seed        *int          `mapstructure:"seed"` // Pointer to distinguish unset from 0
 }
 
 // PhasesConfig defines per-phase LLM overrides
@@ -517,6 +518,9 @@ func (c *Config) GetEffectiveLLMConfig(phase string) LLMConfig {
 	if override.Temperature != 0 {
 		result.Temperature = override.Temperature
 	}
+	if override.Seed != nil {
+		result.Seed = override.Seed
+	}
 
 	return result
 }
@@ -524,8 +528,12 @@ func (c *Config) GetEffectiveLLMConfig(phase string) LLMConfig {
 // ComputeHash computes a hash of the effective configuration for deterministic reprocessing
 func (c *Config) ComputeHash() string {
 	// Create a deterministic string representation of the config
-	data := fmt.Sprintf("llm:%s:%s:%s:%s:%0.3f|chunking:%d|workspace:%s:%t|context:%t:%d:%d",
-		c.LLM.BaseURL, c.LLM.APIKey, c.LLM.Model, c.LLM.Timeout, c.LLM.Temperature,
+	seedStr := "nil"
+	if c.LLM.Seed != nil {
+		seedStr = fmt.Sprintf("%d", *c.LLM.Seed)
+	}
+	data := fmt.Sprintf("llm:%s:%s:%s:%s:%0.3f:%s|chunking:%d|workspace:%s:%t|context:%t:%d:%d",
+		c.LLM.BaseURL, c.LLM.APIKey, c.LLM.Model, c.LLM.Timeout, c.LLM.Temperature, seedStr,
 		c.Chunking.MaxTokens,
 		c.Workspace.Path, c.Workspace.Force,
 		c.Context.Enabled, c.Context.PreBytes, c.Context.PostBytes)

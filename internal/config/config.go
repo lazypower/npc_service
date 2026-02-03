@@ -71,13 +71,22 @@ type ExecutorConfig struct {
 	FallbackPolicy string `mapstructure:"fallback_policy"` // "selective" | "always" | "never"
 }
 
+type KnowledgeConfig struct {
+	Enabled              bool   `mapstructure:"enabled"`
+	EntitiesDir          string `mapstructure:"entities_dir"`           // path to loreengine entity YAML files
+	FactTokenBudget      int    `mapstructure:"fact_token_budget"`      // reserved budget for fact injection (including overhead)
+	DefaultKnowledgeLevel string `mapstructure:"default_knowledge_level"` // default tier for NPCs without explicit config
+	EnableSemanticSearch bool   `mapstructure:"enable_semantic_search"` // v0.2: embedding-based retrieval (not yet implemented)
+}
+
 type Config struct {
-	Server   ServerConfig   `mapstructure:"server"`
-	LLM      LLMConfig      `mapstructure:"llm"`
-	TTS      TTSConfig      `mapstructure:"tts"`
-	Context  ContextConfig  `mapstructure:"context"`
-	Routing  RoutingConfig  `mapstructure:"routing"`
-	Executor ExecutorConfig `mapstructure:"executor"`
+	Server    ServerConfig    `mapstructure:"server"`
+	LLM       LLMConfig       `mapstructure:"llm"`
+	TTS       TTSConfig       `mapstructure:"tts"`
+	Context   ContextConfig   `mapstructure:"context"`
+	Routing   RoutingConfig   `mapstructure:"routing"`
+	Executor  ExecutorConfig  `mapstructure:"executor"`
+	Knowledge KnowledgeConfig `mapstructure:"knowledge"`
 }
 
 // Load reads the configuration from router.yaml

@@ -33,6 +33,13 @@ context:
 executor:
   fallback_policy: "selective"  # Options: "selective", "always", "never"
 
+knowledge:
+  enabled: false                      # Enable lore-engine knowledge injection
+  entities_dir: "data/entities"       # Path to loreengine entity YAML files
+  fact_token_budget: 200              # Reserved tokens for knowledge block (including overhead)
+  default_knowledge_level: "public"   # Default tier for NPCs without explicit config
+  enable_semantic_search: false       # v0.2: embedding-based retrieval (not yet implemented)
+
 routing:
   default_model: "llama3:8b"
   models:
