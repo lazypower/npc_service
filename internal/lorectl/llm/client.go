@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,7 @@ type Client struct {
 	Model       string
 	APIKey      string
 	Temperature float64
+	Seed        *int
 	HTTPClient  *http.Client
 	Debug       bool
 }
@@ -38,6 +40,7 @@ type Config struct {
 	Timeout     time.Duration
 	Debug       bool
 	Temperature float64
+	Seed        *int
 }
 
 // NewClient creates a new LLM client
@@ -51,6 +54,7 @@ func NewClient(cfg Config) *Client {
 		Model:       cfg.Model,
 		APIKey:      cfg.APIKey,
 		Temperature: cfg.Temperature,
+		Seed:        cfg.Seed,
 		Debug:       cfg.Debug,
 		HTTPClient: &http.Client{
 			Timeout: cfg.Timeout,
@@ -58,22 +62,30 @@ func NewClient(cfg Config) *Client {
 	}
 }
 
-// GenerateRequest represents an LLM generation request
-type GenerateRequest struct {
-	Model       string  `json:"model"`
-	Prompt      string  `json:"prompt"`
+// GenerateOptions represents Ollama's options object
+type GenerateOptions struct {
 	Temperature float64 `json:"temperature"`
 	TopP        float64 `json:"top_p"`
-	MaxTokens   int     `json:"max_tokens,omitempty"`
-	Stream      bool    `json:"stream"`
+	Seed        *int    `json:"seed,omitempty"`
+	NumPredict  int     `json:"num_predict,omitempty"`
+}
+
+// GenerateRequest represents an LLM generation request
+type GenerateRequest struct {
+	Model   string          `json:"model"`
+	Prompt  string          `json:"prompt"`
+	Options GenerateOptions `json:"options"`
+	Stream  bool            `json:"stream"`
 }
 
 // GenerateResponse represents an LLM generation response
 type GenerateResponse struct {
-	Text     string `json:"text"`
-	Response string `json:"response"`
-	Model    string `json:"model"`
-	Tokens   int    `json:"tokens"`
+	Text       string `json:"text"`
+	Response   string `json:"response"`
+	Model      string `json:"model"`
+	Tokens     int    `json:"tokens"`
+	DoneReason string `json:"done_reason,omitempty"` // "stop", "length", etc.
+	Thinking   string `json:"thinking,omitempty"`    // qwen3 thinking mode content
 }
 
 // Generate sends a prompt to the LLM and returns the response
@@ -84,13 +96,24 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		temperature = 0.0
 	}
 
+	// Disable qwen3's "thinking mode" to prevent token exhaustion on reasoning
+	// before producing output. Add /no_think suffix to prompts for qwen3 models.
+	effectivePrompt := prompt
+	if strings.Contains(strings.ToLower(c.Model), "qwen3") {
+		effectivePrompt = prompt + " /no_think"
+	}
+
+	// Use 4000 tokens to give headroom for complex extraction tasks
 	req := GenerateRequest{
-		Model:       c.Model,
-		Prompt:      prompt,
-		Temperature: temperature,
-		TopP:        1.0,
-		MaxTokens:   2000,
-		Stream:      false,
+		Model:  c.Model,
+		Prompt: effectivePrompt,
+		Options: GenerateOptions{
+			Temperature: temperature,
+			TopP:        1.0,
+			Seed:        c.Seed,
+			NumPredict:  4000,
+		},
+		Stream: false,
 	}
 
 	body, err := json.Marshal(req)
@@ -158,6 +181,14 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	}
 	if genResp.Response != "" {
 		return genResp.Response, nil
+	}
+
+	// Provide more informative error when model exhausts tokens during thinking
+	if genResp.DoneReason == "length" && genResp.Thinking != "" {
+		return "", fmt.Errorf("empty LLM response: model exhausted %d tokens during thinking phase (done_reason=length)", req.Options.NumPredict)
+	}
+	if genResp.DoneReason == "length" {
+		return "", fmt.Errorf("empty LLM response: token limit reached (done_reason=length)")
 	}
 
 	return "", fmt.Errorf("empty LLM response")

@@ -15,6 +15,7 @@ import (
 	"npc_service/internal/contextshaper"
 	"npc_service/internal/contextstore"
 	"npc_service/internal/executor"
+	"npc_service/internal/knowledge"
 	"npc_service/internal/llm"
 	"npc_service/internal/llm/ollama"
 	"npc_service/internal/npc"
@@ -137,12 +138,32 @@ func main() {
 	postQueue.Start()
 	log.Printf("Post-classifier queue started (size: %d)", postQueueSize)
 
+	// Initialize knowledge middleware (optional)
+	var knowledgeMiddleware *knowledge.Middleware
+	if cfg.Knowledge.Enabled && cfg.Knowledge.EntitiesDir != "" {
+		// Apply default knowledge level to store config
+		storeCfg := knowledge.DefaultStoreConfig()
+		if cfg.Knowledge.DefaultKnowledgeLevel != "" {
+			storeCfg.DefaultTier = knowledge.KnowledgeTier(cfg.Knowledge.DefaultKnowledgeLevel)
+		}
+		knowledgeStore, err := knowledge.LoadFromDir(cfg.Knowledge.EntitiesDir, storeCfg)
+		if err != nil {
+			log.Printf("WARNING: Knowledge store load failed: %v (knowledge disabled)", err)
+		} else {
+			knowledgeMiddleware = knowledge.NewMiddleware(knowledgeStore, cfg.Knowledge.FactTokenBudget)
+			log.Printf("Knowledge middleware initialized (entities: %d, facts: %d, budget: %d, default_tier: %s)",
+				knowledgeStore.Count(), knowledgeStore.FactCount(), cfg.Knowledge.FactTokenBudget, storeCfg.DefaultTier)
+		}
+	} else {
+		log.Println("Knowledge middleware disabled")
+	}
+
 	// Initialize executor
 	policy, err := executor.NewFallbackPolicy(cfg.Executor.FallbackPolicy)
 	if err != nil {
 		log.Fatalf("Failed to initialize fallback policy: %v", err)
 	}
-	exec := executor.New(queue, policy, shaper, preClassifier, postQueue)
+	exec := executor.New(queue, policy, shaper, preClassifier, postQueue, knowledgeMiddleware)
 	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
 
 	// Initialize TTS adapter (Phase 8)

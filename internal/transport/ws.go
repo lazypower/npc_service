@@ -127,11 +127,8 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fullResponse, generationErr := h.streamResponse(ctx, conn, req, persona, ctxObj)
 
 		// 7. ORCHESTRATE: Save successful responses to context
+		// NOTE: Turns are appended by executor, not here, to avoid duplication
 		if generationErr == nil && fullResponse != "" {
-			ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-				Role: "npc",
-				Text: fullResponse,
-			})
 			h.Store.Put(req.SessionID, req.NPC, ctxObj)
 		} else if generationErr != nil {
 			log.Printf("LLM generation error: %v", generationErr)
@@ -181,7 +178,8 @@ func (h *WSHandler) decodeRequest(conn *websocket.Conn) (interactRequest, error)
 	return req, nil
 }
 
-// prepareSessionContext fetches or creates a session and appends the user turn.
+// prepareSessionContext fetches or creates a session.
+// NOTE: User turn is appended by executor, not here, to avoid duplication.
 func (h *WSHandler) prepareSessionContext(sessionID, npcID, userMessage string) *npc.SessionContext {
 	ctxObj, ok := h.Store.Get(sessionID, npcID)
 	if !ok {
@@ -192,11 +190,6 @@ func (h *WSHandler) prepareSessionContext(sessionID, npcID, userMessage string) 
 		}
 	}
 	h.Store.Touch(sessionID, npcID)
-
-	ctxObj.RecentTurns = append(ctxObj.RecentTurns, npc.Turn{
-		Role: "user",
-		Text: userMessage,
-	})
 
 	return ctxObj
 }

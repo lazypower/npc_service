@@ -20,6 +20,9 @@ import (
 //	<<SYSTEM>>
 //	{persona}
 //
+//	<<KNOWLEDGE>>
+//	{facts grouped by entity}
+//
 //	<<SUMMARY>>
 //	{summary}
 //
@@ -29,13 +32,34 @@ import (
 //	<<USER>>
 //	{userMsg}
 //
-// Sections are omitted if empty (e.g., no summary in first conversation).
+// Sections are omitted if empty (e.g., no summary in first conversation, no knowledge selected).
 func BuildPrompt(persona string, session *npc.SessionContext, userMsg string) string {
 	var sections []string
 
 	// System section (persona)
 	if persona != "" {
 		sections = append(sections, "<<SYSTEM>>", persona)
+	}
+
+	// Knowledge section (if facts selected)
+	facts, _ := session.GetSelectedKnowledge()
+	if len(facts) > 0 {
+		sections = append(sections, "", "<<KNOWLEDGE>>")
+		// Group facts by entity for readability
+		byEntity := make(map[string][]string)
+		var entityOrder []string
+		for _, f := range facts {
+			if _, seen := byEntity[f.EntityName]; !seen {
+				entityOrder = append(entityOrder, f.EntityName)
+			}
+			byEntity[f.EntityName] = append(byEntity[f.EntityName], f.Text)
+		}
+		for _, entityName := range entityOrder {
+			sections = append(sections, "["+entityName+"]")
+			for _, text := range byEntity[entityName] {
+				sections = append(sections, "- "+text)
+			}
+		}
 	}
 
 	// Summary section (if available)

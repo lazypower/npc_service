@@ -13,6 +13,14 @@ type Turn struct {
 	Tokens int // cached token count for this turn
 }
 
+// SelectedFact is a minimal fact struct for session storage.
+// Matches knowledge.SelectedFact fields needed for prompt injection.
+type SelectedFact struct {
+	EntityName string
+	Text       string
+	TokenCount int
+}
+
 // SessionContext holds the conversation state for a single NPC session.
 //
 // IMPORTANT: SessionContext is not thread-safe without acquiring its embedded mutex.
@@ -31,6 +39,10 @@ type SessionContext struct {
 	DroppedTurns       int       // how many turns have been compacted into summary
 	LastCompactionTime time.Time // when the last compaction occurred
 	TotalCompactions   int       // total number of compactions performed
+
+	// Knowledge middleware fields
+	SelectedKnowledge []SelectedFact // facts to inject into prompt
+	KnowledgeTokens   int            // token count of selected facts
 }
 
 // AddTurn appends a new turn to the conversation history.
@@ -143,6 +155,27 @@ func (s *SessionContext) GetCompactionStats() (droppedTurns, totalCompactions in
 	defer s.mu.RUnlock()
 
 	return s.DroppedTurns, s.TotalCompactions
+}
+
+// SetSelectedKnowledge stores the knowledge facts selected for this turn.
+// This method is thread-safe and acquires the session lock.
+func (s *SessionContext) SetSelectedKnowledge(facts []SelectedFact, tokens int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.SelectedKnowledge = facts
+	s.KnowledgeTokens = tokens
+}
+
+// GetSelectedKnowledge returns the knowledge facts selected for prompt injection.
+// This method is thread-safe and acquires a read lock.
+func (s *SessionContext) GetSelectedKnowledge() ([]SelectedFact, int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	facts := make([]SelectedFact, len(s.SelectedKnowledge))
+	copy(facts, s.SelectedKnowledge)
+	return facts, s.KnowledgeTokens
 }
 
 // ContextKey generates the composite key for the context store

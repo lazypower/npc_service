@@ -177,6 +177,44 @@ type RYRMetadata struct {
 	LowConfidence  bool    `json:"low_confidence"` // Marked as low-confidence after exhaustion
 }
 
+// FailedClaim represents a claim that couldn't be parsed/matched
+// These are queued for later reprocessing or manual review
+type FailedClaim struct {
+	ChunkID   string `json:"chunk_id"`
+	RawLine   string `json:"raw_line"`            // Original line from LLM output
+	Error     string `json:"error"`               // Why it failed
+	Phase     string `json:"phase"`               // Which phase failed (e.g., "parse", "evidence_match")
+	Attempts  int    `json:"attempts"`            // Number of retry attempts
+	Timestamp string `json:"timestamp"`           // ISO 8601 timestamp
+	Abandoned bool   `json:"abandoned,omitempty"` // Marked as unrecoverable
+}
+
+// FailedClaimsQueue represents the queue of failed claims for a workspace
+type FailedClaimsQueue struct {
+	SchemaVersion string        `json:"schema_version"`
+	UpdatedAt     string        `json:"updated_at"`
+	Failed        []FailedClaim `json:"failed"`
+}
+
+// FailedRelation represents a relation that couldn't be parsed/matched
+// These are queued for later reprocessing or manual review
+type FailedRelation struct {
+	ChunkID   string `json:"chunk_id"`
+	RawLine   string `json:"raw_line"`            // Original line from LLM output
+	Error     string `json:"error"`               // Why it failed
+	Phase     string `json:"phase"`               // Which phase failed (e.g., "parse", "evidence_match")
+	Attempts  int    `json:"attempts"`            // Number of retry attempts
+	Timestamp string `json:"timestamp"`           // ISO 8601 timestamp
+	Abandoned bool   `json:"abandoned,omitempty"` // Marked as unrecoverable
+}
+
+// FailedRelationsQueue represents the queue of failed relations for a workspace
+type FailedRelationsQueue struct {
+	SchemaVersion string           `json:"schema_version"`
+	UpdatedAt     string           `json:"updated_at"`
+	Failed        []FailedRelation `json:"failed"`
+}
+
 // Constants
 const (
 	SchemaVersion    = "0.4.2" // Phase 10.2: Context windows

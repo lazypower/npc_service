@@ -32,6 +32,11 @@ func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest)
 		return "", m.err
 	}
 
+	// Add user turn (mimics real executor behavior)
+	if req.Session != nil {
+		req.Session.AddTurn("user", req.UserMessage, 0)
+	}
+
 	var fullResponse string
 
 	if len(m.deltas) > 0 {
@@ -43,6 +48,10 @@ func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest)
 			}
 			fullResponse += delta
 		}
+		// Add NPC turn (mimics real executor behavior)
+		if req.Session != nil {
+			req.Session.AddTurn("npc", fullResponse, 0)
+		}
 		return fullResponse, nil
 	}
 
@@ -51,6 +60,10 @@ func (m *mockExecutor) Execute(ctx context.Context, req executor.ExecuteRequest)
 			if err := req.DeltaCallback(m.response); err != nil {
 				return "", err
 			}
+		}
+		// Add NPC turn (mimics real executor behavior)
+		if req.Session != nil {
+			req.Session.AddTurn("npc", m.response, 0)
 		}
 		return m.response, nil
 	}

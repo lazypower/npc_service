@@ -18,6 +18,7 @@ audio/
 
 # lorectl workspace
 workspace/
+lore_processing/
 
 # Node modules (wscat only)
 node_modules/

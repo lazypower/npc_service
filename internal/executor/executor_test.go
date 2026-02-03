@@ -39,7 +39,7 @@ func TestExecuteSuccess(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -92,7 +92,7 @@ func TestExecuteFallbackOnNetworkError(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -147,7 +147,7 @@ func TestExecuteNoFallbackAfterStreaming(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -204,7 +204,7 @@ func TestExecuteNoFallbackOnClientError(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -252,7 +252,7 @@ func TestExecuteAllModelsFail(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -290,7 +290,7 @@ func TestExecuteNilCallback(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -331,7 +331,7 @@ func TestExecuteContextCanceled(t *testing.T) {
 	queue.Start(client)
 
 	policy := NewSelectiveFallbackPolicy()
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -383,7 +383,7 @@ func TestExecuteAlwaysFallbackPolicy(t *testing.T) {
 
 	// Use "always" policy - should fallback even on client errors
 	policy, _ := NewFallbackPolicy("always")
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -437,7 +437,7 @@ func TestExecuteNeverFallbackPolicy(t *testing.T) {
 
 	// Use "never" policy - should never fallback
 	policy, _ := NewFallbackPolicy("never")
-	exec := New(queue, policy, newTestShaper(), nil, nil)
+	exec := New(queue, policy, newTestShaper(), nil, nil, nil)
 
 	plan := router.RoutePlan{
 		Models: []router.ModelTarget{
@@ -483,7 +483,7 @@ func TestExecutePostQueueDoesNotBlock(t *testing.T) {
 
 	policy := NewSelectiveFallbackPolicy()
 	blocker := &blockingPostQueue{block: make(chan struct{})}
-	exec := New(queue, policy, newTestShaper(), nil, blocker)
+	exec := New(queue, policy, newTestShaper(), nil, blocker, nil)
 
 	plan := router.RoutePlan{Models: []router.ModelTarget{{Name: "model1", Endpoint: "http://localhost:1", TimeoutMs: 5000}}}
 	callback := func(delta string) error { return nil }

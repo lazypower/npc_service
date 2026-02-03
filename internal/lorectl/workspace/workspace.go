@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -295,4 +296,140 @@ func RYRMetadataExists(chunkID string) bool {
 	path := filepath.Join(ChunksDir, chunkID+"_ryr.json")
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Failed claims queue functions
+
+// ReadFailedClaims reads the failed claims queue
+func ReadFailedClaims() (*models.FailedClaimsQueue, error) {
+	path := filepath.Join(WorkspaceDir, "failed_claims.json")
+	var queue models.FailedClaimsQueue
+	if err := readJSON(path, &queue); err != nil {
+		// Use errors.Is to handle wrapped errors from readJSON
+		if errors.Is(err, os.ErrNotExist) {
+			// Return empty queue if file doesn't exist
+			return &models.FailedClaimsQueue{
+				SchemaVersion: models.SchemaVersion,
+				UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+				Failed:        []models.FailedClaim{},
+			}, nil
+		}
+		return nil, err
+	}
+	return &queue, nil
+}
+
+// WriteFailedClaims writes the failed claims queue
+func WriteFailedClaims(queue *models.FailedClaimsQueue) error {
+	queue.SchemaVersion = models.SchemaVersion
+	queue.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	path := filepath.Join(WorkspaceDir, "failed_claims.json")
+	return writeJSON(path, queue)
+}
+
+// AppendFailedClaims adds new failures to the existing queue
+func AppendFailedClaims(failures []models.FailedClaim) error {
+	queue, err := ReadFailedClaims()
+	if err != nil {
+		return fmt.Errorf("read existing queue: %w", err)
+	}
+
+	queue.Failed = append(queue.Failed, failures...)
+	return WriteFailedClaims(queue)
+}
+
+// FailedClaimsExist checks if failed claims queue exists
+func FailedClaimsExist() bool {
+	path := filepath.Join(WorkspaceDir, "failed_claims.json")
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// Failed relations queue functions
+
+// ReadFailedRelations reads the failed relations queue
+func ReadFailedRelations() (*models.FailedRelationsQueue, error) {
+	path := filepath.Join(WorkspaceDir, "failed_relations.json")
+	var queue models.FailedRelationsQueue
+	if err := readJSON(path, &queue); err != nil {
+		// Use errors.Is to handle wrapped errors from readJSON
+		if errors.Is(err, os.ErrNotExist) {
+			// Return empty queue if file doesn't exist
+			return &models.FailedRelationsQueue{
+				SchemaVersion: models.SchemaVersion,
+				UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+				Failed:        []models.FailedRelation{},
+			}, nil
+		}
+		return nil, err
+	}
+	return &queue, nil
+}
+
+// WriteFailedRelations writes the failed relations queue
+func WriteFailedRelations(queue *models.FailedRelationsQueue) error {
+	queue.SchemaVersion = models.SchemaVersion
+	queue.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	path := filepath.Join(WorkspaceDir, "failed_relations.json")
+	return writeJSON(path, queue)
+}
+
+// AppendFailedRelations adds new failures to the existing queue
+func AppendFailedRelations(failures []models.FailedRelation) error {
+	queue, err := ReadFailedRelations()
+	if err != nil {
+		return fmt.Errorf("read existing queue: %w", err)
+	}
+
+	queue.Failed = append(queue.Failed, failures...)
+	return WriteFailedRelations(queue)
+}
+
+// FailedRelationsExist checks if failed relations queue exists
+func FailedRelationsExist() bool {
+	path := filepath.Join(WorkspaceDir, "failed_relations.json")
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// ClearFailedRelations removes all failed relations from the queue
+func ClearFailedRelations() error {
+	queue := &models.FailedRelationsQueue{
+		SchemaVersion: models.SchemaVersion,
+		UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+		Failed:        []models.FailedRelation{},
+	}
+	return WriteFailedRelations(queue)
+}
+
+// GetFailedRelationsForChunk returns failed relations for a specific chunk
+func GetFailedRelationsForChunk(chunkID string) ([]models.FailedRelation, error) {
+	queue, err := ReadFailedRelations()
+	if err != nil {
+		return nil, err
+	}
+
+	var result []models.FailedRelation
+	for _, f := range queue.Failed {
+		if f.ChunkID == chunkID {
+			result = append(result, f)
+		}
+	}
+	return result, nil
+}
+
+// MarkFailedRelationAbandoned marks a specific failed relation as abandoned
+func MarkFailedRelationAbandoned(chunkID, rawLine string) error {
+	queue, err := ReadFailedRelations()
+	if err != nil {
+		return err
+	}
+
+	for i := range queue.Failed {
+		if queue.Failed[i].ChunkID == chunkID && queue.Failed[i].RawLine == rawLine {
+			queue.Failed[i].Abandoned = true
+		}
+	}
+
+	return WriteFailedRelations(queue)
 }
