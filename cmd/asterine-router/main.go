@@ -150,9 +150,19 @@ func main() {
 		if err != nil {
 			log.Printf("WARNING: Knowledge store load failed: %v (knowledge disabled)", err)
 		} else {
-			knowledgeMiddleware = knowledge.NewMiddleware(knowledgeStore, cfg.Knowledge.FactTokenBudget)
-			log.Printf("Knowledge middleware initialized (entities: %d, facts: %d, budget: %d, default_tier: %s)",
-				knowledgeStore.Count(), knowledgeStore.FactCount(), cfg.Knowledge.FactTokenBudget, storeCfg.DefaultTier)
+			// Configure middleware with LCRM settings
+			memoryBias := cfg.Knowledge.ResolutionMemoryBias
+			if memoryBias <= 0 {
+				memoryBias = 0.05 // default
+			}
+			middlewareCfg := knowledge.MiddlewareConfig{
+				TokenBudget:  cfg.Knowledge.FactTokenBudget,
+				EnableMemory: cfg.Knowledge.EnableResolutionMemory,
+				MemoryBias:   memoryBias,
+			}
+			knowledgeMiddleware = knowledge.NewMiddlewareWithConfig(knowledgeStore, middlewareCfg)
+			log.Printf("Knowledge middleware initialized (entities: %d, facts: %d, budget: %d, default_tier: %s, lcrm: %v)",
+				knowledgeStore.Count(), knowledgeStore.FactCount(), cfg.Knowledge.FactTokenBudget, storeCfg.DefaultTier, cfg.Knowledge.EnableResolutionMemory)
 		}
 	} else {
 		log.Println("Knowledge middleware disabled")

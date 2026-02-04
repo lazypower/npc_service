@@ -43,6 +43,9 @@ type SessionContext struct {
 	// Knowledge middleware fields
 	SelectedKnowledge []SelectedFact // facts to inject into prompt
 	KnowledgeTokens   int            // token count of selected facts
+
+	// LCRM (Light Conversational Resolution Memory)
+	LastResolvedEntities []string // entity IDs from previous answer (for ranking bias)
 }
 
 // AddTurn appends a new turn to the conversation history.
@@ -176,6 +179,38 @@ func (s *SessionContext) GetSelectedKnowledge() ([]SelectedFact, int) {
 	facts := make([]SelectedFact, len(s.SelectedKnowledge))
 	copy(facts, s.SelectedKnowledge)
 	return facts, s.KnowledgeTokens
+}
+
+// SetResolutionMemory stores the entity IDs resolved in this answer.
+// This method is thread-safe and acquires the session lock.
+func (s *SessionContext) SetResolutionMemory(entityIDs []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.LastResolvedEntities = entityIDs
+}
+
+// GetResolutionMemory returns the entity IDs from the previous answer.
+// This method is thread-safe and acquires a read lock.
+func (s *SessionContext) GetResolutionMemory() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if len(s.LastResolvedEntities) == 0 {
+		return nil
+	}
+	ids := make([]string, len(s.LastResolvedEntities))
+	copy(ids, s.LastResolvedEntities)
+	return ids
+}
+
+// ClearResolutionMemory clears the resolution memory.
+// This method is thread-safe and acquires the session lock.
+func (s *SessionContext) ClearResolutionMemory() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.LastResolvedEntities = nil
 }
 
 // ContextKey generates the composite key for the context store

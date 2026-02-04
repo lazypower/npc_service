@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"log"
 	"sort"
 	"strings"
 )
@@ -24,6 +25,10 @@ type Selector struct {
 	tokenizer        Tokenizer
 	tokenBudget      int // total budget INCLUDING overhead
 	semanticSearcher *SemanticSearcher
+
+	// LCRM settings
+	enableMemory bool
+	memoryBias   float64
 }
 
 // Tokenizer estimates token count for text.
@@ -75,9 +80,30 @@ func (s *Selector) WithSemanticSearcher(searcher *SemanticSearcher) *Selector {
 	return s
 }
 
+// WithResolutionMemory enables LCRM (Light Conversational Resolution Memory).
+func (s *Selector) WithResolutionMemory(enabled bool, bias float64) *Selector {
+	s.enableMemory = enabled
+	s.memoryBias = bias
+	return s
+}
+
 // SemanticEnabled returns true if semantic ranking is available.
 func (s *Selector) SemanticEnabled() bool {
 	return s.semanticSearcher != nil && s.semanticSearcher.Enabled()
+}
+
+// MemoryEnabled returns true if LCRM is enabled.
+func (s *Selector) MemoryEnabled() bool {
+	return s.enableMemory
+}
+
+// SelectionOptions configures fact selection behavior.
+type SelectionOptions struct {
+	// UseSemantic enables semantic ranking if available
+	UseSemantic bool
+
+	// Memory is the resolution memory from the previous turn (for LCRM)
+	Memory *ResolutionMemory
 }
 
 // SelectFacts selects facts within the token budget.
@@ -94,17 +120,22 @@ func (s *Selector) SemanticEnabled() bool {
 // Note: This method does not use semantic ranking. For semantic-aware selection,
 // use SelectFactsWithContext instead.
 func (s *Selector) SelectFacts(texts []string, npcConfig *NPCKnowledgeConfig) []SelectedFact {
-	return s.selectFactsInternal(context.Background(), texts, npcConfig, false)
+	return s.selectFactsInternal(context.Background(), texts, npcConfig, SelectionOptions{})
 }
 
 // SelectFactsWithContext selects facts with semantic ranking if available.
 // The query is used for embedding-based similarity scoring.
 func (s *Selector) SelectFactsWithContext(ctx context.Context, texts []string, npcConfig *NPCKnowledgeConfig) []SelectedFact {
-	return s.selectFactsInternal(ctx, texts, npcConfig, true)
+	return s.selectFactsInternal(ctx, texts, npcConfig, SelectionOptions{UseSemantic: true})
+}
+
+// SelectFactsWithOptions selects facts with full control over options.
+func (s *Selector) SelectFactsWithOptions(ctx context.Context, texts []string, npcConfig *NPCKnowledgeConfig, opts SelectionOptions) []SelectedFact {
+	return s.selectFactsInternal(ctx, texts, npcConfig, opts)
 }
 
 // selectFactsInternal is the core fact selection implementation.
-func (s *Selector) selectFactsInternal(ctx context.Context, texts []string, npcConfig *NPCKnowledgeConfig, useSemantic bool) []SelectedFact {
+func (s *Selector) selectFactsInternal(ctx context.Context, texts []string, npcConfig *NPCKnowledgeConfig, opts SelectionOptions) []SelectedFact {
 	// No budget = no facts
 	if s.tokenBudget <= 0 {
 		return nil
@@ -140,8 +171,13 @@ func (s *Selector) selectFactsInternal(ctx context.Context, texts []string, npcC
 	}
 
 	// Apply semantic ranking if enabled and requested
-	if useSemantic && s.SemanticEnabled() {
+	if opts.UseSemantic && s.SemanticEnabled() {
 		candidates = s.rankBySemanticSimilarity(ctx, texts, candidates)
+	}
+
+	// Apply LCRM memory bias if enabled and eligible
+	if s.enableMemory && opts.Memory != nil && opts.Memory.IsEligible() {
+		candidates = s.applyMemoryBias(candidates, opts.Memory)
 	}
 
 	// Calculate available budget after section overhead
@@ -174,6 +210,43 @@ func (s *Selector) selectFactsInternal(ctx context.Context, texts []string, npcC
 	}
 
 	return selected
+}
+
+// applyMemoryBias adds a score boost to facts from previously resolved entities.
+// This is the core of LCRM: a weak ranking nudge, not a filter.
+func (s *Selector) applyMemoryBias(candidates []SelectedFact, memory *ResolutionMemory) []SelectedFact {
+	if !memory.IsEligible() {
+		log.Printf("[LCRM] ignored: reason=not_eligible (entities=%d)", len(memory.LastResolvedEntities))
+		return candidates
+	}
+
+	targetEntity := memory.GetSingleEntity()
+	log.Printf("[LCRM] enabled=true last_resolved_entities=[%q] memory_bias=%.3f", targetEntity, s.memoryBias)
+
+	biasApplied := 0
+	for i := range candidates {
+		if candidates[i].EntityID == targetEntity {
+			baseScore := candidates[i].Score
+			candidates[i].Score += s.memoryBias
+			log.Printf("[LCRM] fact_id=%s entity=%s base_score=%.3f bias=+%.3f final_score=%.3f",
+				candidates[i].GraphClaimID, targetEntity, baseScore, s.memoryBias, candidates[i].Score)
+			biasApplied++
+		}
+	}
+
+	if biasApplied == 0 {
+		log.Printf("[LCRM] no facts matched memory entity %q", targetEntity)
+	}
+
+	// Re-sort by score after applying bias
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].Score != candidates[j].Score {
+			return candidates[i].Score > candidates[j].Score
+		}
+		return candidates[i].GraphClaimID < candidates[j].GraphClaimID
+	})
+
+	return candidates
 }
 
 // rankBySemanticSimilarity reorders candidates by semantic similarity to the query.
@@ -242,6 +315,15 @@ func (s *Selector) SelectFactsWithHistory(history []string, userMsg string, npcC
 func (s *Selector) SelectFactsWithHistoryAndContext(ctx context.Context, history []string, userMsg string, npcConfig *NPCKnowledgeConfig) []SelectedFact {
 	texts := append(history, userMsg)
 	return s.SelectFactsWithContext(ctx, texts, npcConfig)
+}
+
+// SelectFactsWithMemory includes history, semantic ranking, and LCRM memory.
+func (s *Selector) SelectFactsWithMemory(ctx context.Context, history []string, userMsg string, npcConfig *NPCKnowledgeConfig, memory *ResolutionMemory) []SelectedFact {
+	texts := append(history, userMsg)
+	return s.SelectFactsWithOptions(ctx, texts, npcConfig, SelectionOptions{
+		UseSemantic: true,
+		Memory:      memory,
+	})
 }
 
 // TokenBudget returns the configured token budget.

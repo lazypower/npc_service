@@ -124,17 +124,63 @@ type StoreConfig struct {
 
 	// EmbeddingDimensions is the embedding vector dimensionality
 	EmbeddingDimensions int
+
+	// EnableResolutionMemory enables LCRM (Light Conversational Resolution Memory)
+	EnableResolutionMemory bool
+
+	// ResolutionMemoryBias is the score boost for facts from previously resolved entities
+	// Default: 0.05 (small nudge, not a hard filter)
+	ResolutionMemoryBias float64
 }
 
 // DefaultStoreConfig returns sensible defaults.
 func DefaultStoreConfig() StoreConfig {
 	return StoreConfig{
-		EntitiesDir:         "data/entities",
-		DefaultTier:         TierPublic,
-		FactTokenBudget:     500,
-		EmbeddingProvider:   "ollama",
-		EmbeddingModelID:    "nomic-embed-text",
-		EmbeddingBaseURL:    "http://localhost:11434",
-		EmbeddingDimensions: 768,
+		EntitiesDir:            "data/entities",
+		DefaultTier:            TierPublic,
+		FactTokenBudget:        500,
+		EmbeddingProvider:      "ollama",
+		EmbeddingModelID:       "nomic-embed-text",
+		EmbeddingBaseURL:       "http://localhost:11434",
+		EmbeddingDimensions:    768,
+		EnableResolutionMemory: false,
+		ResolutionMemoryBias:   0.05,
 	}
+}
+
+// ResolutionMemory stores the entities resolved in the previous answer.
+// Used by LCRM to provide weak ranking bias for underspecified follow-ups.
+//
+// Memory is updated only after successful fact selection:
+//   - Set to entity IDs that contributed facts
+//   - Cleared when zero or multiple entities are resolved
+//
+// Memory is applied only when exactly one entity was previously resolved.
+type ResolutionMemory struct {
+	// LastResolvedEntities contains entity IDs from the previous answer.
+	// Empty slice means no memory (fresh context or ambiguous).
+	LastResolvedEntities []string
+}
+
+// Clear resets the resolution memory.
+func (m *ResolutionMemory) Clear() {
+	m.LastResolvedEntities = nil
+}
+
+// Set updates the memory with the given entity IDs.
+func (m *ResolutionMemory) Set(entityIDs []string) {
+	m.LastResolvedEntities = entityIDs
+}
+
+// IsEligible returns true if memory can be applied (exactly one entity).
+func (m *ResolutionMemory) IsEligible() bool {
+	return len(m.LastResolvedEntities) == 1
+}
+
+// GetSingleEntity returns the single remembered entity ID, or empty string if ineligible.
+func (m *ResolutionMemory) GetSingleEntity() string {
+	if m.IsEligible() {
+		return m.LastResolvedEntities[0]
+	}
+	return ""
 }
