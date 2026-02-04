@@ -2,6 +2,7 @@ package loreengine
 
 import (
 	"fmt"
+	"log"
 	"sort"
 
 	"npc_service/internal/lorectl/graph"
@@ -38,6 +39,15 @@ func (c *Converter) Convert(kg *phase5.KnowledgeGraph) ([]Entity, ExportStats) {
 		}
 
 		entity, factCount := c.convertEntity(graphID, entityNode, kg)
+
+		// Safety net: skip entities with no facts (should be pruned in Phase 5)
+		// This catches any that slip through due to unresolved claim refs
+		if factCount == 0 {
+			log.Printf("Skipping entity %q: no facts (safety net - should be pruned upstream)", entity.ID)
+			stats.EntitiesSkipped++
+			continue
+		}
+
 		entities = append(entities, entity)
 
 		stats.EntitiesExported++
@@ -116,10 +126,12 @@ func (c *Converter) convertEntity(graphID string, node *phase5.EntityNode, kg *p
 // buildFacts converts claim references to CanonicalFacts.
 func (c *Converter) buildFacts(entitySlug string, claimRefs []string, kg *phase5.KnowledgeGraph) []CanonicalFact {
 	var facts []CanonicalFact
+	unresolved := 0
 
 	for i, claimID := range claimRefs {
 		claim, ok := kg.Claims[claimID]
 		if !ok {
+			unresolved++
 			continue
 		}
 
@@ -133,6 +145,11 @@ func (c *Converter) buildFacts(entitySlug string, claimRefs []string, kg *phase5
 		}
 
 		facts = append(facts, fact)
+	}
+
+	// Warn about unresolved claims - helps diagnose graph inconsistencies
+	if unresolved > 0 {
+		log.Printf("Warning: entity %q has %d unresolved claim refs (%d resolved)", entitySlug, unresolved, len(facts))
 	}
 
 	return facts

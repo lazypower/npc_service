@@ -15,6 +15,12 @@ func NewAssembler(cfg AssemblyConfig) *Assembler {
 	return &Assembler{config: cfg}
 }
 
+// AssemblyResult contains the assembled graph and deduplication metadata.
+type AssemblyResult struct {
+	Graph        *Graph
+	DuplicateMap map[string]string // maps duplicate claim ID -> canonical claim ID
+}
+
 // Assemble builds a complete graph from claims and relations.
 //
 // The assembly process:
@@ -24,6 +30,13 @@ func NewAssembler(cfg AssemblyConfig) *Assembler {
 // 4. Detect conflicts (if enabled)
 // 5. Compute statistics
 func (a *Assembler) Assemble(docID string, claims []models.Claim, relations []models.Relation) *Graph {
+	result := a.AssembleWithMetadata(docID, claims, relations)
+	return result.Graph
+}
+
+// AssembleWithMetadata builds a graph and returns deduplication metadata.
+// Use this when you need to remap references (e.g., entity links) after deduplication.
+func (a *Assembler) AssembleWithMetadata(docID string, claims []models.Claim, relations []models.Relation) AssemblyResult {
 	// Step 1: Recompute IDs if configured
 	if a.config.RecomputeIDs {
 		claims = a.recomputeClaimIDs(docID, claims)
@@ -92,7 +105,10 @@ func (a *Assembler) Assemble(docID string, claims []models.Claim, relations []mo
 	// Step 6: Compute stats
 	g.ComputeStats()
 
-	return g
+	return AssemblyResult{
+		Graph:        g,
+		DuplicateMap: duplicateMap,
+	}
 }
 
 // AssembleFromNodes builds a graph from pre-processed claim nodes.

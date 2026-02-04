@@ -76,7 +76,8 @@ func LoadEntity(path string) (*Entity, error) {
 	return &entity, nil
 }
 
-// ValidateEntity checks that a loaded entity has required fields.
+// ValidateEntity checks that a loaded entity has required schema fields.
+// Empty entities (no facts) are skipped - they should be pruned upstream.
 func ValidateEntity(e *Entity) error {
 	if e.ID == "" {
 		return fmt.Errorf("missing id")
@@ -87,6 +88,13 @@ func ValidateEntity(e *Entity) error {
 	if e.Name == "" {
 		// Fallback to ID if name is missing
 		e.Name = e.ID
+	}
+	if e.Category == "" {
+		return fmt.Errorf("missing category")
+	}
+	// Entity with no facts is skipped (not an error - should be filtered upstream)
+	if len(e.CanonicalFacts) == 0 {
+		return fmt.Errorf("skipping: no facts")
 	}
 	return nil
 }

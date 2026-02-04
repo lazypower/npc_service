@@ -56,7 +56,17 @@ func RunPhase5(entities []phase4.ResolvedEntity, claims []models.Claim, relation
 		RecomputeIDs:             false, // IDs already computed in earlier phases
 	}
 	assembler := graph.NewAssembler(assemblerCfg)
-	baseGraph := assembler.Assemble("", claims, relations)
+	assemblyResult := assembler.AssembleWithMetadata("", claims, relations)
+	baseGraph := assemblyResult.Graph
+
+	// Remap entity links to use canonical claim IDs after deduplication
+	// This ensures ClaimRefs point to claims that exist in the graph
+	if len(assemblyResult.DuplicateMap) > 0 {
+		allLinks = remapEntityLinks(allLinks, assemblyResult.DuplicateMap)
+		// Rebuild indexes with remapped links
+		linkIndex = BuildLinkIndex(allLinks)
+		entityRefIndex = BuildEntityRefIndex(allLinks)
+	}
 
 	stats.ClaimsMerged = baseGraph.Stats.DuplicatesMerged
 	stats.ConflictsFound = baseGraph.Stats.TotalConflicts
@@ -76,11 +86,42 @@ func RunPhase5(entities []phase4.ResolvedEntity, claims []models.Claim, relation
 		EntityRelations: entityRelations,
 	}
 
-	// Add entity nodes
+	// Build allow-list index for quick lookup
+	allowList := make(map[string]bool)
+	for _, id := range cfg.AllowListedEntities {
+		allowList[id] = true
+	}
+
+	// Build entity-to-relations index for pruning decisions
+	entityHasRelation := make(map[string]bool)
+	for _, rel := range entityRelations {
+		entityHasRelation[rel.SourceEntityID] = true
+		entityHasRelation[rel.TargetEntityID] = true
+	}
+
+	// Add entity nodes with admission check
 	for _, e := range entities {
+		claimRefs := entityRefIndex[e.EntityID]
+
+		// Entity Admission Rule:
+		// An entity MAY be admitted only if at least one is true:
+		// 1. It has ≥1 surviving canonical_fact (claim ref resolves in graph)
+		// 2. OR it has ≥1 surviving relation
+		// 3. OR it is explicitly allow-listed
+		if cfg.EntityPruningEnabled {
+			survivingFacts := countSurvivingFacts(claimRefs, kg.Claims)
+			hasRelation := entityHasRelation[e.EntityID]
+			isAllowListed := allowList[e.EntityID]
+
+			if survivingFacts == 0 && !hasRelation && !isAllowListed {
+				stats.EntitiesPruned++
+				continue // Entity does not earn existence
+			}
+		}
+
 		node := &EntityNode{
 			ResolvedEntity: e,
-			ClaimRefs:      entityRefIndex[e.EntityID],
+			ClaimRefs:      claimRefs,
 		}
 
 		// Collect related entities
@@ -356,4 +397,32 @@ func (kg *KnowledgeGraph) ExtendedSummary() string {
 	}
 
 	return summary
+}
+
+// remapEntityLinks updates entity links to use canonical claim IDs.
+// This is necessary after deduplication, which may merge duplicate claims
+// into a single canonical claim. Without remapping, ClaimRefs would point
+// to claim IDs that no longer exist in the graph.
+func remapEntityLinks(links []EntityLink, duplicateMap map[string]string) []EntityLink {
+	remapped := make([]EntityLink, len(links))
+	for i, link := range links {
+		remapped[i] = link
+		// If this claim was merged into a canonical claim, use the canonical ID
+		if canonicalID, ok := duplicateMap[link.ClaimID]; ok {
+			remapped[i].ClaimID = canonicalID
+		}
+	}
+	return remapped
+}
+
+// countSurvivingFacts counts how many claim refs resolve to actual claims in the graph.
+// This is used for entity admission - entities must have ≥1 surviving fact to exist.
+func countSurvivingFacts(claimRefs []string, claims map[string]*graph.ClaimNode) int {
+	count := 0
+	for _, ref := range claimRefs {
+		if _, ok := claims[ref]; ok {
+			count++
+		}
+	}
+	return count
 }

@@ -301,6 +301,11 @@ func TestKnowledgeGraphQueries(t *testing.T) {
 			ClaimText:    "The Ornata exist",
 			NounNameHint: "Ornata",
 		},
+		{
+			ClaimID:      "c002",
+			ClaimText:    "The Beshat are ironworkers",
+			NounNameHint: "Beshat",
+		},
 	}
 
 	cfg := DefaultConfig()

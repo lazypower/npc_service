@@ -145,6 +145,10 @@ func loadStore(entitiesDir string) (*knowledge.Store, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".yaml") {
 			continue
 		}
+		// Skip index file
+		if entry.Name() == "_index.yaml" || entry.Name() == "_index.yml" {
+			continue
+		}
 
 		path := filepath.Join(entitiesDir, entry.Name())
 		entity, err := loadEntity(path)
