@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"npc_service/internal/lorectl/embedding"
 )
 
 // LoadFromDir loads all entity YAML files from a directory.
@@ -103,4 +105,84 @@ func ValidateEntity(e *Entity) error {
 func LoadFromDirWithDefaults(dir string) (*Store, error) {
 	cfg := DefaultStoreConfig()
 	return LoadFromDir(dir, cfg)
+}
+
+// KnowledgeSystem holds the complete runtime knowledge infrastructure.
+type KnowledgeSystem struct {
+	Store            *Store
+	EmbeddingIndex   *EmbeddingIndex
+	SemanticSearcher *SemanticSearcher
+}
+
+// LoadKnowledgeSystem loads entities, embedding index, and initializes semantic search.
+// If embedding index is not found or invalid, semantic search is disabled gracefully.
+func LoadKnowledgeSystem(cfg StoreConfig) (*KnowledgeSystem, error) {
+	// Load entities
+	store, err := LoadFromDir(cfg.EntitiesDir, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("load entities: %w", err)
+	}
+
+	system := &KnowledgeSystem{
+		Store: store,
+	}
+
+	// Try to load embedding index
+	if cfg.EmbeddingIndexPath != "" {
+		idx, err := LoadEmbeddingIndex(cfg.EmbeddingIndexPath)
+		if err != nil {
+			log.Printf("Warning: failed to load embedding index: %v", err)
+			log.Printf("Semantic search will be disabled")
+		} else {
+			system.EmbeddingIndex = idx
+		}
+	} else {
+		// Try default location: <entities_dir>/embeddings.idx
+		defaultPath := filepath.Join(cfg.EntitiesDir, "embeddings.idx")
+		if _, err := os.Stat(defaultPath); err == nil {
+			idx, err := LoadEmbeddingIndex(defaultPath)
+			if err != nil {
+				log.Printf("Warning: failed to load embedding index from default path: %v", err)
+			} else {
+				system.EmbeddingIndex = idx
+			}
+		}
+	}
+
+	// Initialize semantic searcher if we have an embedding index and provider config
+	if system.EmbeddingIndex != nil && system.EmbeddingIndex.Enabled() && cfg.EmbeddingProvider != "" {
+		provider, err := createEmbeddingProvider(cfg)
+		if err != nil {
+			log.Printf("Warning: failed to create embedding provider: %v", err)
+			log.Printf("Semantic search will be disabled")
+		} else {
+			system.SemanticSearcher = NewSemanticSearcher(system.EmbeddingIndex, provider)
+		}
+	}
+
+	return system, nil
+}
+
+// createEmbeddingProvider creates an embedding provider from config.
+func createEmbeddingProvider(cfg StoreConfig) (embedding.Provider, error) {
+	embCfg := embedding.Config{
+		Provider:       cfg.EmbeddingProvider,
+		ModelID:        cfg.EmbeddingModelID,
+		BaseURL:        cfg.EmbeddingBaseURL,
+		APIKey:         cfg.EmbeddingAPIKey,
+		Dimensions:     cfg.EmbeddingDimensions,
+		BatchSize:      32,
+		CacheEnabled:   false, // Runtime queries don't need caching
+		TimeoutSeconds: 30,
+	}
+	return embedding.NewProvider(embCfg)
+}
+
+// NewSelector creates a fact selector with the knowledge system.
+func (ks *KnowledgeSystem) NewSelector(tokenizer Tokenizer, tokenBudget int) *Selector {
+	selector := NewSelector(ks.Store, tokenizer, tokenBudget)
+	if ks.SemanticSearcher != nil {
+		selector.WithSemanticSearcher(ks.SemanticSearcher)
+	}
+	return selector
 }

@@ -106,13 +106,35 @@ type StoreConfig struct {
 
 	// FactTokenBudget is the max tokens for injected facts
 	FactTokenBudget int
+
+	// EmbeddingIndexPath is the path to embeddings.idx for semantic search (optional)
+	EmbeddingIndexPath string
+
+	// EmbeddingProvider is the embedding provider for query embedding ("ollama" or "openai")
+	EmbeddingProvider string
+
+	// EmbeddingModelID is the embedding model identifier
+	EmbeddingModelID string
+
+	// EmbeddingBaseURL is the embedding provider base URL
+	EmbeddingBaseURL string
+
+	// EmbeddingAPIKey is the embedding provider API key (optional for ollama)
+	EmbeddingAPIKey string
+
+	// EmbeddingDimensions is the embedding vector dimensionality
+	EmbeddingDimensions int
 }
 
 // DefaultStoreConfig returns sensible defaults.
 func DefaultStoreConfig() StoreConfig {
 	return StoreConfig{
-		EntitiesDir:     "data/entities",
-		DefaultTier:     TierPublic,
-		FactTokenBudget: 500,
+		EntitiesDir:         "data/entities",
+		DefaultTier:         TierPublic,
+		FactTokenBudget:     500,
+		EmbeddingProvider:   "ollama",
+		EmbeddingModelID:    "nomic-embed-text",
+		EmbeddingBaseURL:    "http://localhost:11434",
+		EmbeddingDimensions: 768,
 	}
 }
