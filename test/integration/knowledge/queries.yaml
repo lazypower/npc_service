@@ -1,0 +1,107 @@
+# Knowledge Graph Behavior Scenarios
+#
+# These are not unit tests. They're prompts for human judgment.
+# Run the harness, observe behavior, evaluate against notes.
+#
+# Fields:
+#   name: identifier for the scenario
+#   context: narrative framing (who's asking, why)
+#   query: the search term or question
+#   expected_notes: things to look for when evaluating results
+
+scenarios:
+  # === Identity & Lookup ===
+
+  - name: beshat_identity
+    context: "Player asking an NPC about a faction"
+    query: "What are the Beshat known for?"
+    expected_notes:
+      - should surface beshat entity
+      - ironwork/ironmongers terms should appear
+      - should not include Ornata references
+
+  - name: beshat_by_alias
+    context: "Using the colloquial name instead of proper name"
+    query: "Tell me about the Ironmongers"
+    expected_notes:
+      - should resolve to Beshat entity
+      - alias lookup working correctly
+
+  - name: ornata_identity
+    context: "Player curious about another faction"
+    query: "Who are the Ornata?"
+    expected_notes:
+      - should surface Ornata entity
+      - gold/alchemy themes if present
+      - should not pull Beshat ironwork
+
+  # === Concept Lookup ===
+
+  - name: koraf_concept
+    context: "Player heard an unfamiliar term"
+    query: "What is Koraf?"
+    expected_notes:
+      - should explain bearing/self-expression meaning
+      - connection to maker's mark
+      - Beshat cultural context
+
+  - name: silent_oracle
+    context: "Player asking about a religious figure"
+    query: "Tell me about the Silent Oracle"
+    expected_notes:
+      - spiritual figurehead reference
+      - vow of silence mentioned
+      - Beshat connection
+
+  # === Ambiguity & Noise ===
+
+  - name: ambiguous_masks
+    context: "Vague reference that could match multiple things"
+    query: "Tell me about the masks"
+    expected_notes:
+      - Beshat iron masks should surface
+      - check for unrelated noise
+      - is the top result the most relevant?
+
+  - name: broad_iron_query
+    context: "Very general term"
+    query: "iron"
+    expected_notes:
+      - should pull Beshat heavily
+      - check ranking - is ironwork central or buried?
+      - noise level from incidental mentions
+
+  # === Negative Cases ===
+
+  - name: unknown_entity
+    context: "Query about something not in the lore"
+    query: "What do you know about dragons?"
+    expected_notes:
+      - should return empty or near-empty
+      - confirms no false positives
+
+  - name: partial_match_noise
+    context: "Term that might partial-match incorrectly"
+    query: "ore"
+    expected_notes:
+      - Beshat means "of ore" - should that surface?
+      - check for noise from partial matches
+      - is this useful or confusing?
+
+  # === Narrative Usability ===
+
+  - name: npc_knowledge_check
+    context: "NPC being asked about their own faction"
+    query: "What does your clan believe about gold?"
+    expected_notes:
+      - if NPC is Beshat, should surface doctrine on gold
+      - should reference "flights of fancy" dismissal of Ornata
+      - practical iron-in-hand values
+
+  - name: cross_faction_reference
+    context: "Asking about relationships between groups"
+    query: "How do the Beshat view the Ornata?"
+    expected_notes:
+      - should surface both entities
+      - any relation/opinion facts
+      - dismissive attitude toward gold mystique
