@@ -163,8 +163,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to initialize fallback policy: %v", err)
 	}
-	exec := executor.New(queue, policy, shaper, preClassifier, postQueue, knowledgeMiddleware)
-	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
+	debugCfg := executor.DebugConfig{
+		LogPrompts: cfg.Debug.LogPrompts,
+	}
+	exec := executor.New(queue, policy, shaper, preClassifier, postQueue, knowledgeMiddleware, debugCfg)
+	log.Printf("Executor initialized (fallback policy: %s, debug.log_prompts: %v)", cfg.Executor.FallbackPolicy, cfg.Debug.LogPrompts)
 
 	// Initialize TTS adapter (Phase 8)
 	var ttsAdapter tts.TTSAdapter

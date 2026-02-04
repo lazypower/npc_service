@@ -29,6 +29,9 @@ type Config struct {
 	Cache         CacheConfig         `mapstructure:"cache"`         // v2.2: M5
 	Graph         GraphConfig         `mapstructure:"graph"`         // v2.2: M6
 	Prompts       PromptsConfig       `mapstructure:"prompts"`       // v2.2: M5
+
+	// Export configuration
+	Export ExportSectionConfig `mapstructure:"export"`
 }
 
 // RetryConfig defines retry behavior for phases.
@@ -127,6 +130,12 @@ type EmbeddingConfig struct {
 
 	// CacheDir is the embedding cache directory (defaults to workspace/embeddings/)
 	CacheDir string `mapstructure:"cache_dir"`
+
+	// ExportIndex enables generation of embeddings.idx during loreengine export
+	ExportIndex bool `mapstructure:"export_index"`
+
+	// ExportModelVersion is an optional version string for exported index
+	ExportModelVersion string `mapstructure:"export_model_version"`
 }
 
 // CandidatesConfig defines candidate pair generation settings
@@ -197,6 +206,21 @@ type PromptsConfig struct {
 
 	// RelationVersion is the relation confirmation prompt version
 	RelationVersion string `mapstructure:"relation_version"`
+}
+
+// ExportSectionConfig defines export settings for loreengine
+type ExportSectionConfig struct {
+	// Loreengine contains loreengine-specific export settings
+	Loreengine LoreengineExportConfig `mapstructure:"loreengine"`
+}
+
+// LoreengineExportConfig defines loreengine export settings
+type LoreengineExportConfig struct {
+	// OutputDir is the default output directory for entity files
+	OutputDir string `mapstructure:"output_dir"`
+
+	// World is the default world value for exported entities
+	World string `mapstructure:"world"`
 }
 
 // LoadConfig loads configuration from file with precedence: CLI > YAML > defaults
@@ -317,6 +341,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("embedding.batch_size", 32)
 	v.SetDefault("embedding.cache_enabled", true)
 	v.SetDefault("embedding.cache_dir", "")
+	v.SetDefault("embedding.export_index", false)
+	v.SetDefault("embedding.export_model_version", "v1.0")
 
 	// v2.2 M4: Candidates defaults
 	v.SetDefault("candidates.locality_window", 3)
@@ -343,6 +369,10 @@ func setDefaults(v *viper.Viper) {
 	// v2.2 M5: Prompts defaults
 	v.SetDefault("prompts.claim_version", "v2.2.0")
 	v.SetDefault("prompts.relation_version", "v2.2.0")
+
+	// Export defaults
+	v.SetDefault("export.loreengine.output_dir", "data/entities")
+	v.SetDefault("export.loreengine.world", "default")
 }
 
 // applyRetryDefaults ensures retry defaults are set when missing.

@@ -50,18 +50,24 @@ type KnowledgeMiddleware interface {
 	IsEnabled() bool
 }
 
+// DebugConfig holds debug options for the executor.
+type DebugConfig struct {
+	LogPrompts bool // Log full LLM prompts to stdout
+}
+
 type executor struct {
-	queue             *LLMQueue
-	policy            FallbackPolicy
-	shaper            *contextshaper.Shaper
-	preClassifier     PreClassifier
-	postQueue         PostQueue
+	queue               *LLMQueue
+	policy              FallbackPolicy
+	shaper              *contextshaper.Shaper
+	preClassifier       PreClassifier
+	postQueue           PostQueue
 	knowledgeMiddleware KnowledgeMiddleware
+	debug               DebugConfig
 }
 
 // New creates a new Executor with the given queue, policy, and shaper.
 // knowledgeMiddleware can be nil if knowledge system is disabled.
-func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, preClassifier PreClassifier, postQueue PostQueue, knowledgeMiddleware KnowledgeMiddleware) Executor {
+func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, preClassifier PreClassifier, postQueue PostQueue, knowledgeMiddleware KnowledgeMiddleware, debug DebugConfig) Executor {
 	return &executor{
 		queue:               queue,
 		policy:              policy,
@@ -69,6 +75,7 @@ func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, p
 		preClassifier:       preClassifier,
 		postQueue:           postQueue,
 		knowledgeMiddleware: knowledgeMiddleware,
+		debug:               debug,
 	}
 }
 
@@ -146,6 +153,12 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 		return "", fmt.Errorf("context shaping failed: %w", err)
 	}
 	prompt := contextshaper.BuildPrompt(req.Persona.Body, req.Session, req.UserMessage)
+
+	// Debug: log full prompt if enabled
+	if e.debug.LogPrompts {
+		log.Printf("[DEBUG PROMPT] session=%s npc=%s\n%s\n[END PROMPT]",
+			req.SessionID, req.Persona.ID, prompt)
+	}
 
 	for i, target := range req.Plan.Models {
 

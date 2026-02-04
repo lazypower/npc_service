@@ -14,6 +14,7 @@ import (
 	"npc_service/internal/lorectl/chunk"
 	"npc_service/internal/lorectl/config"
 	contextwindow "npc_service/internal/lorectl/context"
+	"npc_service/internal/lorectl/embedding"
 	"npc_service/internal/lorectl/exitcodes"
 	"npc_service/internal/lorectl/export/loreengine"
 	"npc_service/internal/lorectl/llm"
@@ -54,8 +55,9 @@ var (
 	contextPreFlag       int
 	contextPostFlag      int
 	// Phase 6: Export flags
-	exportOutputDir string
-	exportWorld     string
+	exportOutputDir        string
+	exportWorld            string
+	exportEmbeddingIndex   bool
 	version         = "dev"
 	exitFunc             = os.Exit
 	resolveTargets       = paths.ResolveTargets
@@ -385,6 +387,7 @@ func init() {
 	// Phase 6: Export flags
 	exportLoreengineCmd.Flags().StringVar(&exportOutputDir, "output", "data/entities", "Output directory for entity files")
 	exportLoreengineCmd.Flags().StringVar(&exportWorld, "world", "default", "Default world value for entities")
+	exportLoreengineCmd.Flags().BoolVar(&exportEmbeddingIndex, "embedding-index", false, "Generate embeddings.idx for semantic search")
 
 	// Add subcommands
 	rootCmd.AddCommand(chunkCmd)
@@ -1284,12 +1287,53 @@ func runExportLoreengine(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// Determine if we should generate embedding index
+	// CLI flag takes precedence over config
+	generateEmbeddingIndex := exportEmbeddingIndex || cfg.Embedding.ExportIndex
+
 	fmt.Printf("Exporting knowledge graph to loreengine format...\n")
 	fmt.Printf("  Workspace: %s\n", workspace.WorkspaceDir)
 	fmt.Printf("  Output: %s\n", exportOutputDir)
 	fmt.Printf("  World: %s\n", exportWorld)
+	if generateEmbeddingIndex {
+		fmt.Printf("  Embedding index: enabled\n")
+	}
 
-	stats, err := loreengine.ExportWithDefaults(workspace.WorkspaceDir, exportOutputDir, exportWorld)
+	// Build export config
+	exportCfg := loreengine.ExportConfig{
+		OutputDir:              exportOutputDir,
+		World:                  exportWorld,
+		IncludeOrphans:         false,
+		GenerateEmbeddingIndex: generateEmbeddingIndex,
+		EmbeddingModelVersion:  cfg.Embedding.ExportModelVersion,
+	}
+
+	// Create embedding service if needed
+	var embeddingSvc *embedding.Service
+	if generateEmbeddingIndex {
+		embeddingCfg := embedding.Config{
+			Provider:       cfg.Embedding.Provider,
+			ModelID:        cfg.Embedding.ModelID,
+			BaseURL:        cfg.Embedding.BaseURL,
+			APIKey:         cfg.Embedding.APIKey,
+			Dimensions:     cfg.Embedding.Dimensions,
+			BatchSize:      cfg.Embedding.BatchSize,
+			CacheEnabled:   cfg.Embedding.CacheEnabled,
+			CacheDir:       cfg.GetEmbeddingCacheDir(),
+			TimeoutSeconds: 30,
+		}
+		embeddingSvc, err = embedding.NewService(embeddingCfg)
+		if err != nil {
+			log.Printf("Warning: Failed to create embedding service: %v\n", err)
+			log.Printf("Continuing without embedding index generation\n")
+			exportCfg.GenerateEmbeddingIndex = false
+		} else {
+			fmt.Printf("  Embedding model: %s (%d dimensions)\n", embeddingSvc.ModelID(), embeddingSvc.Dimensions())
+		}
+	}
+
+	ctx := context.Background()
+	stats, err := loreengine.ExportWithEmbedding(ctx, workspace.WorkspaceDir, exportCfg, embeddingSvc)
 	if err != nil {
 		log.Printf("Export error: %v\n", err)
 		exitFunc(exitcodes.ExitFilesystemError)
@@ -1300,6 +1344,9 @@ func runExportLoreengine(cmd *cobra.Command, args []string) error {
 	fmt.Printf("  Entities exported: %d\n", stats.EntitiesExported)
 	fmt.Printf("  Facts exported: %d\n", stats.FactsExported)
 	fmt.Printf("  Relations exported: %d\n", stats.RelationsExported)
+	if stats.EmbeddingsGenerated > 0 {
+		fmt.Printf("  Embeddings generated: %d\n", stats.EmbeddingsGenerated)
+	}
 	if stats.EntitiesSkipped > 0 {
 		fmt.Printf("  Entities skipped (orphan): %d\n", stats.EntitiesSkipped)
 	}

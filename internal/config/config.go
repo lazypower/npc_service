@@ -79,6 +79,10 @@ type KnowledgeConfig struct {
 	EnableSemanticSearch bool   `mapstructure:"enable_semantic_search"` // v0.2: embedding-based retrieval (not yet implemented)
 }
 
+type DebugConfig struct {
+	LogPrompts bool `mapstructure:"log_prompts"` // log full LLM prompts to stdout
+}
+
 type Config struct {
 	Server    ServerConfig    `mapstructure:"server"`
 	LLM       LLMConfig       `mapstructure:"llm"`
@@ -87,6 +91,7 @@ type Config struct {
 	Routing   RoutingConfig   `mapstructure:"routing"`
 	Executor  ExecutorConfig  `mapstructure:"executor"`
 	Knowledge KnowledgeConfig `mapstructure:"knowledge"`
+	Debug     DebugConfig     `mapstructure:"debug"`
 }
 
 // Load reads the configuration from router.yaml
