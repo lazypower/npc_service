@@ -230,6 +230,11 @@ func main() {
 		TTS:      ttsAdapter,
 	}
 
+	// Setup NPC CRUD API handler
+	npcAPIHandler := &transport.NPCAPIHandler{
+		Reg: reg,
+	}
+
 	// Setup HTTP server
 	mux := http.NewServeMux()
 	mux.Handle("/npc/message", npcMessageHandler)
@@ -248,6 +253,11 @@ func main() {
 
 	// Serve audio files
 	mux.Handle("/audio/", http.StripPrefix("/audio/", http.FileServer(http.Dir(audioDir))))
+
+	// NPC CRUD API (v2)
+	mux.Handle("/api/v2/npcs", npcAPIHandler)
+	mux.Handle("/api/v2/npcs/", npcAPIHandler)
+	log.Println("NPC API endpoints registered: /api/v2/npcs")
 
 	// Add a simple health check endpoint
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +281,7 @@ func main() {
 	log.Printf("NPC Message endpoint: http://localhost%s/npc/message", addr)
 	log.Printf("WebSocket endpoint: ws://localhost%s/ws/v1", addr)
 	log.Printf("HTTP endpoint: http://localhost%s/v1/interact", addr)
+	log.Printf("NPC API: http://localhost%s/api/v2/npcs", addr)
 	log.Printf("Audio files: http://localhost%s/audio/", addr)
 	log.Printf("Health check: http://localhost%s/health", addr)
 
