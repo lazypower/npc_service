@@ -45,12 +45,19 @@ func (s *Store) Add(e *Entity) {
 	// Primary index
 	s.byGraphID[e.GraphEntityID] = e
 
-	// Slug index
-	s.bySlugID[e.ID] = e
+	// Slug index (skip empty IDs)
+	if e.ID != "" {
+		s.bySlugID[e.ID] = e
+	}
 
 	// Name indexes (lowercase for case-insensitive matching)
-	s.byName[strings.ToLower(e.Name)] = e
-	s.byName[strings.ToLower(e.ID)] = e
+	// Skip empty names/IDs to prevent matching everything via strings.Contains("", query)
+	if name := strings.ToLower(e.Name); name != "" {
+		s.byName[name] = e
+	}
+	if id := strings.ToLower(e.ID); id != "" {
+		s.byName[id] = e
+	}
 
 	// Index facts and set backrefs
 	for i := range e.CanonicalFacts {

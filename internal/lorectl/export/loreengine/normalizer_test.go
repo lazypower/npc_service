@@ -73,7 +73,7 @@ func TestIsGarbageEntity(t *testing.T) {
 		input string
 		want  bool
 	}{
-		// Garbage - should be filtered
+		// Garbage - stop words
 		{"pronoun my", "my", true},
 		{"pronoun with brackets", "<my>", true},
 		{"article the", "the", true},
@@ -83,6 +83,33 @@ func TestIsGarbageEntity(t *testing.T) {
 		{"common word is", "is", true},
 		{"preposition with", "with", true},
 
+		// Garbage - abstract nouns without anchors
+		{"abstract character", "character", true},
+		{"abstract sound", "sound", true},
+		{"abstract word", "word", true},
+		{"abstract patterns", "patterns", true},
+		{"abstract philosophy", "philosophy", true},
+		{"vague expensive", "expensive", true},
+		{"vague consequential", "consequential", true},
+
+		// Garbage - possessive fragments (their-* and "their " with space)
+		{"possessive their-bones", "their-bones", true},
+		{"possessive their bones space", "their bones", true}, // canonical name with space
+		{"possessive Their Bones caps", "Their Bones", true},  // mixed case
+		{"possessive their-structure", "their-structure", true},
+		{"possessive their-identity", "their-identity-through-koraf", true},
+
+		// Garbage - vague adjectives (*-ish, neutral-*)
+		{"vague rare-ish", "rare-ish", true},
+		{"vague neutral-by-design", "neutral-by-design", true},
+		{"vague small-ish", "small-ish", true},
+
+		// Garbage - clause remnants (of-*, through-*, known-as-*)
+		{"remnant of-ore", "of-ore", true},
+		{"remnant known-as", "known-as-the-ironmongers", true},
+		{"remnant colloquially-known-as", "colloquially-known-as-the-iron-mongers", true},
+		{"remnant firmly-catalogued", "firmly-catalogued-as-the-beshat", true},
+
 		// Valid - should NOT be filtered
 		{"proper noun", "The Beshat", false},
 		{"place name", "Ornata", false},
@@ -90,6 +117,9 @@ func TestIsGarbageEntity(t *testing.T) {
 		{"person name", "King Aldric", false},
 		{"compound name", "gold lattice structures", false},
 		{"three letter word that's valid", "oak", false}, // not in stop list
+		{"cultural concept koraf", "koraf", false},       // specific term, not abstract
+		{"named entity silent-oracle", "silent-oracle", false},
+		{"item leyline-draught", "leyline-draught", false},
 	}
 
 	for _, tt := range tests {

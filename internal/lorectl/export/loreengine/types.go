@@ -83,6 +83,12 @@ type ExportConfig struct {
 
 	// IncludeOrphans includes entities with no claims
 	IncludeOrphans bool
+
+	// GenerateEmbeddingIndex enables generation of embeddings.idx
+	GenerateEmbeddingIndex bool
+
+	// EmbeddingModelVersion is an optional version string for the model (e.g., "v1.0")
+	EmbeddingModelVersion string
 }
 
 // DefaultExportConfig returns default export configuration.
@@ -96,9 +102,10 @@ func DefaultExportConfig() ExportConfig {
 
 // ExportStats tracks export statistics.
 type ExportStats struct {
-	EntitiesExported int
-	FactsExported    int
-	RelationsExported int
-	EntitiesSkipped  int
-	Errors           []string
+	EntitiesExported    int
+	FactsExported       int
+	RelationsExported   int
+	EntitiesSkipped     int
+	EmbeddingsGenerated int
+	Errors              []string
 }

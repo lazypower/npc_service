@@ -150,9 +150,19 @@ func main() {
 		if err != nil {
 			log.Printf("WARNING: Knowledge store load failed: %v (knowledge disabled)", err)
 		} else {
-			knowledgeMiddleware = knowledge.NewMiddleware(knowledgeStore, cfg.Knowledge.FactTokenBudget)
-			log.Printf("Knowledge middleware initialized (entities: %d, facts: %d, budget: %d, default_tier: %s)",
-				knowledgeStore.Count(), knowledgeStore.FactCount(), cfg.Knowledge.FactTokenBudget, storeCfg.DefaultTier)
+			// Configure middleware with LCRM settings
+			memoryBias := cfg.Knowledge.ResolutionMemoryBias
+			if memoryBias <= 0 {
+				memoryBias = 0.05 // default
+			}
+			middlewareCfg := knowledge.MiddlewareConfig{
+				TokenBudget:  cfg.Knowledge.FactTokenBudget,
+				EnableMemory: cfg.Knowledge.EnableResolutionMemory,
+				MemoryBias:   memoryBias,
+			}
+			knowledgeMiddleware = knowledge.NewMiddlewareWithConfig(knowledgeStore, middlewareCfg)
+			log.Printf("Knowledge middleware initialized (entities: %d, facts: %d, budget: %d, default_tier: %s, lcrm: %v)",
+				knowledgeStore.Count(), knowledgeStore.FactCount(), cfg.Knowledge.FactTokenBudget, storeCfg.DefaultTier, cfg.Knowledge.EnableResolutionMemory)
 		}
 	} else {
 		log.Println("Knowledge middleware disabled")
@@ -163,8 +173,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to initialize fallback policy: %v", err)
 	}
-	exec := executor.New(queue, policy, shaper, preClassifier, postQueue, knowledgeMiddleware)
-	log.Printf("Executor initialized (fallback policy: %s)", cfg.Executor.FallbackPolicy)
+	debugCfg := executor.DebugConfig{
+		LogPrompts: cfg.Debug.LogPrompts,
+	}
+	exec := executor.New(queue, policy, shaper, preClassifier, postQueue, knowledgeMiddleware, debugCfg)
+	log.Printf("Executor initialized (fallback policy: %s, debug.log_prompts: %v)", cfg.Executor.FallbackPolicy, cfg.Debug.LogPrompts)
 
 	// Initialize TTS adapter (Phase 8)
 	var ttsAdapter tts.TTSAdapter

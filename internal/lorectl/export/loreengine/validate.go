@@ -13,7 +13,11 @@ var (
 	ErrInvalidFact          = errors.New("invalid fact")
 )
 
-// ValidateEntity checks that an entity has all required fields.
+// ValidateEntity checks that an entity has required schema fields.
+//
+// Note: This validates schema integrity only. Empty entities (no facts)
+// should be filtered upstream by Phase 5 pruning or the converter.
+// Validation does NOT fail on empty entities - they should never reach here.
 func ValidateEntity(e *Entity) error {
 	if e.ID == "" {
 		return ErrMissingID
@@ -28,7 +32,7 @@ func ValidateEntity(e *Entity) error {
 		return ErrMissingCategory
 	}
 
-	// Validate facts
+	// Validate facts that exist (but don't require facts - pruning handles that)
 	for i, fact := range e.CanonicalFacts {
 		if err := ValidateFact(&fact); err != nil {
 			return fmt.Errorf("%w: fact[%d]: %v", ErrInvalidFact, i, err)
@@ -36,6 +40,12 @@ func ValidateEntity(e *Entity) error {
 	}
 
 	return nil
+}
+
+// IsEntityUsable returns true if the entity has content worth exporting.
+// Use this to filter entities before validation, not as a validation check.
+func IsEntityUsable(e *Entity) bool {
+	return len(e.CanonicalFacts) > 0 && e.Summary.OneLiner != ""
 }
 
 // ValidateFact checks that a fact has all required fields.

@@ -1,21 +1,33 @@
 package loreengine
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"path/filepath"
 	"sort"
 
+	"npc_service/internal/lorectl/embedding"
+	"npc_service/internal/lorectl/export/loreengine/embindex"
 	"npc_service/internal/lorectl/graph"
 	"npc_service/internal/lorectl/phase5"
 )
 
 // Converter transforms a Phase 5 KnowledgeGraph into loreengine Entity files.
 type Converter struct {
-	config ExportConfig
+	config       ExportConfig
+	embeddingSvc *embedding.Service
 }
 
 // NewConverter creates a new converter with the given config.
 func NewConverter(cfg ExportConfig) *Converter {
 	return &Converter{config: cfg}
+}
+
+// WithEmbeddingService configures the converter to generate an embedding index.
+func (c *Converter) WithEmbeddingService(svc *embedding.Service) *Converter {
+	c.embeddingSvc = svc
+	return c
 }
 
 // Convert transforms a KnowledgeGraph into a slice of loreengine Entities.
@@ -38,6 +50,15 @@ func (c *Converter) Convert(kg *phase5.KnowledgeGraph) ([]Entity, ExportStats) {
 		}
 
 		entity, factCount := c.convertEntity(graphID, entityNode, kg)
+
+		// Safety net: skip entities with no facts (should be pruned in Phase 5)
+		// This catches any that slip through due to unresolved claim refs
+		if factCount == 0 {
+			log.Printf("Skipping entity %q: no facts (safety net - should be pruned upstream)", entity.ID)
+			stats.EntitiesSkipped++
+			continue
+		}
+
 		entities = append(entities, entity)
 
 		stats.EntitiesExported++
@@ -56,6 +77,84 @@ func (c *Converter) Convert(kg *phase5.KnowledgeGraph) ([]Entity, ExportStats) {
 	})
 
 	return entities, stats
+}
+
+// GenerateEmbeddingIndex creates an embeddings.idx file for the given entities.
+// This should be called after Convert() with the converted entities.
+func (c *Converter) GenerateEmbeddingIndex(ctx context.Context, entities []Entity) (int, error) {
+	if c.embeddingSvc == nil {
+		return 0, fmt.Errorf("embedding service not configured")
+	}
+
+	if !c.config.GenerateEmbeddingIndex {
+		return 0, nil
+	}
+
+	// Collect all facts with their IDs and texts
+	type factInfo struct {
+		graphClaimID string
+		text         string
+	}
+
+	var facts []factInfo
+	for _, entity := range entities {
+		for _, fact := range entity.CanonicalFacts {
+			if fact.GraphClaimID != "" && fact.Text != "" {
+				facts = append(facts, factInfo{
+					graphClaimID: fact.GraphClaimID,
+					text:         fact.Text,
+				})
+			}
+		}
+	}
+
+	if len(facts) == 0 {
+		log.Printf("No facts to embed")
+		return 0, nil
+	}
+
+	log.Printf("Generating embeddings for %d facts...", len(facts))
+
+	// Extract texts for batch embedding
+	texts := make([]string, len(facts))
+	for i, f := range facts {
+		texts[i] = f.text
+	}
+
+	// Batch embed all texts
+	embeddings, err := c.embeddingSvc.EmbedBatch(ctx, texts)
+	if err != nil {
+		return 0, fmt.Errorf("embed facts: %w", err)
+	}
+
+	// Create the index writer
+	indexPath := filepath.Join(c.config.OutputDir, "embeddings.idx")
+	cfg := embindex.IndexConfig{
+		ModelName:    c.embeddingSvc.ModelID(),
+		ModelVersion: c.config.EmbeddingModelVersion,
+		Dimensions:   c.embeddingSvc.Dimensions(),
+		Fingerprint:  c.embeddingSvc.Fingerprint(),
+	}
+
+	writer, err := embindex.NewWriter(indexPath, cfg)
+	if err != nil {
+		return 0, fmt.Errorf("create index writer: %w", err)
+	}
+
+	// Write all entries
+	for i, f := range facts {
+		if err := writer.WriteEntry(f.graphClaimID, embeddings[i]); err != nil {
+			writer.Close()
+			return 0, fmt.Errorf("write entry %s: %w", f.graphClaimID, err)
+		}
+	}
+
+	if err := writer.Close(); err != nil {
+		return 0, fmt.Errorf("close index writer: %w", err)
+	}
+
+	log.Printf("Wrote embedding index with %d entries to %s", len(facts), indexPath)
+	return len(facts), nil
 }
 
 // convertEntity converts a single EntityNode to a loreengine Entity.
@@ -116,10 +215,12 @@ func (c *Converter) convertEntity(graphID string, node *phase5.EntityNode, kg *p
 // buildFacts converts claim references to CanonicalFacts.
 func (c *Converter) buildFacts(entitySlug string, claimRefs []string, kg *phase5.KnowledgeGraph) []CanonicalFact {
 	var facts []CanonicalFact
+	unresolved := 0
 
 	for i, claimID := range claimRefs {
 		claim, ok := kg.Claims[claimID]
 		if !ok {
+			unresolved++
 			continue
 		}
 
@@ -133,6 +234,11 @@ func (c *Converter) buildFacts(entitySlug string, claimRefs []string, kg *phase5
 		}
 
 		facts = append(facts, fact)
+	}
+
+	// Warn about unresolved claims - helps diagnose graph inconsistencies
+	if unresolved > 0 {
+		log.Printf("Warning: entity %q has %d unresolved claim refs (%d resolved)", entitySlug, unresolved, len(facts))
 	}
 
 	return facts

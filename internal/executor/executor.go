@@ -46,22 +46,30 @@ type PostQueue interface {
 // KnowledgeMiddleware defines the interface for knowledge processing.
 type KnowledgeMiddleware interface {
 	Process(ctx context.Context, history []string, userMsg string, npcConfig *knowledge.NPCKnowledgeConfig) (*knowledge.KnowledgeContext, error)
+	ProcessWithMemory(ctx context.Context, history []string, userMsg string, npcConfig *knowledge.NPCKnowledgeConfig, memory *knowledge.ResolutionMemory) (*knowledge.KnowledgeContext, error)
 	TokenBudget() int
 	IsEnabled() bool
+	MemoryEnabled() bool
+}
+
+// DebugConfig holds debug options for the executor.
+type DebugConfig struct {
+	LogPrompts bool // Log full LLM prompts to stdout
 }
 
 type executor struct {
-	queue             *LLMQueue
-	policy            FallbackPolicy
-	shaper            *contextshaper.Shaper
-	preClassifier     PreClassifier
-	postQueue         PostQueue
+	queue               *LLMQueue
+	policy              FallbackPolicy
+	shaper              *contextshaper.Shaper
+	preClassifier       PreClassifier
+	postQueue           PostQueue
 	knowledgeMiddleware KnowledgeMiddleware
+	debug               DebugConfig
 }
 
 // New creates a new Executor with the given queue, policy, and shaper.
 // knowledgeMiddleware can be nil if knowledge system is disabled.
-func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, preClassifier PreClassifier, postQueue PostQueue, knowledgeMiddleware KnowledgeMiddleware) Executor {
+func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, preClassifier PreClassifier, postQueue PostQueue, knowledgeMiddleware KnowledgeMiddleware, debug DebugConfig) Executor {
 	return &executor{
 		queue:               queue,
 		policy:              policy,
@@ -69,6 +77,7 @@ func New(queue *LLMQueue, policy FallbackPolicy, shaper *contextshaper.Shaper, p
 		preClassifier:       preClassifier,
 		postQueue:           postQueue,
 		knowledgeMiddleware: knowledgeMiddleware,
+		debug:               debug,
 	}
 }
 
@@ -113,23 +122,47 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 			history[i] = t.Text
 		}
 
-		kctx, err := e.knowledgeMiddleware.Process(ctx, history, req.UserMessage, npcKnowledge)
+		// Build resolution memory from session (for LCRM)
+		var memory *knowledge.ResolutionMemory
+		if e.knowledgeMiddleware.MemoryEnabled() {
+			lastResolved := req.Session.GetResolutionMemory()
+			memory = &knowledge.ResolutionMemory{LastResolvedEntities: lastResolved}
+		}
+
+		kctx, err := e.knowledgeMiddleware.ProcessWithMemory(ctx, history, req.UserMessage, npcKnowledge, memory)
 		if err != nil {
 			log.Printf("knowledge middleware error (non-fatal): %v", err)
-		} else if kctx != nil && len(kctx.SelectedFacts) > 0 {
-			// Store selected facts in session for BuildPrompt
-			sessionFacts := make([]npc.SelectedFact, len(kctx.SelectedFacts))
-			for i, f := range kctx.SelectedFacts {
-				sessionFacts[i] = npc.SelectedFact{
-					EntityName: f.EntityName,
-					Text:       f.Text,
-					TokenCount: f.TokenCount,
+		} else if kctx != nil {
+			// Update resolution memory based on results (LCRM)
+			if e.knowledgeMiddleware.MemoryEnabled() {
+				switch len(kctx.ResolvedEntityIDs) {
+				case 0:
+					// No entities resolved - clear memory
+					req.Session.ClearResolutionMemory()
+				case 1:
+					// Single entity - remember it
+					req.Session.SetResolutionMemory(kctx.ResolvedEntityIDs)
+				default:
+					// Multiple entities - ambiguous, clear memory
+					req.Session.ClearResolutionMemory()
 				}
 			}
-			req.Session.SetSelectedKnowledge(sessionFacts, kctx.UsedTokens)
-			knowledgeBudgetUsed = e.knowledgeMiddleware.TokenBudget() // reserve full budget
-			log.Printf("[Knowledge] selected %d facts using %d tokens (budget: %d)",
-				len(kctx.SelectedFacts), kctx.UsedTokens, knowledgeBudgetUsed)
+
+			if len(kctx.SelectedFacts) > 0 {
+				// Store selected facts in session for BuildPrompt
+				sessionFacts := make([]npc.SelectedFact, len(kctx.SelectedFacts))
+				for i, f := range kctx.SelectedFacts {
+					sessionFacts[i] = npc.SelectedFact{
+						EntityName: f.EntityName,
+						Text:       f.Text,
+						TokenCount: f.TokenCount,
+					}
+				}
+				req.Session.SetSelectedKnowledge(sessionFacts, kctx.UsedTokens)
+				knowledgeBudgetUsed = e.knowledgeMiddleware.TokenBudget() // reserve full budget
+				log.Printf("[Knowledge] selected %d facts using %d tokens (budget: %d)",
+					len(kctx.SelectedFacts), kctx.UsedTokens, knowledgeBudgetUsed)
+			}
 		}
 	}
 
@@ -146,6 +179,12 @@ func (e *executor) Execute(ctx context.Context, req ExecuteRequest) (string, err
 		return "", fmt.Errorf("context shaping failed: %w", err)
 	}
 	prompt := contextshaper.BuildPrompt(req.Persona.Body, req.Session, req.UserMessage)
+
+	// Debug: log full prompt if enabled
+	if e.debug.LogPrompts {
+		log.Printf("[DEBUG PROMPT] session=%s npc=%s\n%s\n[END PROMPT]",
+			req.SessionID, req.Persona.ID, prompt)
+	}
 
 	for i, target := range req.Plan.Models {
 

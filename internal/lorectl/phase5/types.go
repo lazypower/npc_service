@@ -110,7 +110,16 @@ type Config struct {
 	IncludeOrphanClaims bool `json:"include_orphan_claims"`
 
 	// IncludeOrphanEntities includes entities with no claim references
+	// DEPRECATED: Use EntityPruningEnabled instead
 	IncludeOrphanEntities bool `json:"include_orphan_entities"`
+
+	// EntityPruningEnabled removes entities that have no surviving facts or relations
+	// This is the recommended setting for clean exports
+	EntityPruningEnabled bool `json:"entity_pruning_enabled"`
+
+	// AllowListedEntities are entity IDs that survive pruning regardless of facts
+	// Use for world roots, faction roots, or other structural entities
+	AllowListedEntities []string `json:"allow_listed_entities,omitempty"`
 
 	// ExportFormats specifies which formats to export
 	ExportFormats []string `json:"export_formats"`
@@ -123,7 +132,9 @@ func DefaultConfig() Config {
 		ClaimSimilarityThreshold: 0.92,
 		ConflictDetectionEnabled: true,
 		IncludeOrphanClaims:      true,
-		IncludeOrphanEntities:    true,
+		IncludeOrphanEntities:    false, // deprecated, use EntityPruningEnabled
+		EntityPruningEnabled:     true,  // recommended: prune entities without facts
+		AllowListedEntities:      nil,
 		ExportFormats:            []string{"json", "summary", "mermaid", "dot"},
 	}
 }
@@ -139,6 +150,7 @@ type BuildStats struct {
 	EntityLinksAdded int `json:"entity_links_added"`
 	ClaimsMerged     int `json:"claims_merged"`
 	ConflictsFound   int `json:"conflicts_found"`
+	EntitiesPruned   int `json:"entities_pruned"` // entities removed due to no surviving facts
 }
 
 // GraphOutput is the file output structure for Phase 5.
