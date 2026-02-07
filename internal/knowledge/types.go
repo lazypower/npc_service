@@ -55,26 +55,27 @@ type RelatedEntity struct {
 	GraphEntityID string `yaml:"_graph_entity_id,omitempty"`
 }
 
-// KnowledgeTier represents knowledge access levels (Schema v1).
+// KnowledgeTier represents knowledge access levels (KAC v1.1).
+// Hierarchy: public < private < insider < secret < forbidden
 type KnowledgeTier string
 
 const (
 	TierPublic    KnowledgeTier = "public"
 	TierPrivate   KnowledgeTier = "private"
 	TierInsider   KnowledgeTier = "insider"
+	TierSecret    KnowledgeTier = "secret"
 	TierForbidden KnowledgeTier = "forbidden"
 
-	// Legacy tiers (mapped to schema v1 equivalents)
+	// Legacy alias (mapped to private)
 	TierRumors KnowledgeTier = "rumors" // Legacy: maps to private
-	TierSecret KnowledgeTier = "secret" // Legacy: maps to private
 )
 
-// NormalizeTier converts legacy tier values to schema v1 equivalents.
+// NormalizeTier converts legacy tier values to KAC v1.1 equivalents.
 func NormalizeTier(tier KnowledgeTier) KnowledgeTier {
 	switch tier {
-	case TierRumors, TierSecret:
+	case TierRumors:
 		return TierPrivate
-	case TierPublic, TierPrivate, TierInsider, TierForbidden:
+	case TierPublic, TierPrivate, TierInsider, TierSecret, TierForbidden:
 		return tier
 	default:
 		return TierPublic // Unknown defaults to public
@@ -84,8 +85,8 @@ func NormalizeTier(tier KnowledgeTier) KnowledgeTier {
 // ValidateTier checks if a tier value is valid (including legacy values).
 func ValidateTier(tier KnowledgeTier) bool {
 	switch tier {
-	case TierPublic, TierPrivate, TierInsider, TierForbidden,
-		TierRumors, TierSecret: // Accept legacy values
+	case TierPublic, TierPrivate, TierInsider, TierSecret, TierForbidden,
+		TierRumors: // Accept legacy alias
 		return true
 	default:
 		return false
@@ -93,6 +94,7 @@ func ValidateTier(tier KnowledgeTier) bool {
 }
 
 // TierLevel returns the numeric level for a tier (higher = more restricted).
+// Hierarchy: public(0) < private(1) < insider(2) < secret(3) < forbidden(4)
 func TierLevel(tier KnowledgeTier) int {
 	// Normalize first to handle legacy values
 	normalized := NormalizeTier(tier)
@@ -103,8 +105,10 @@ func TierLevel(tier KnowledgeTier) int {
 		return 1
 	case TierInsider:
 		return 2
-	case TierForbidden:
+	case TierSecret:
 		return 3
+	case TierForbidden:
+		return 4
 	default:
 		return 0 // Unknown defaults to public
 	}
@@ -115,33 +119,50 @@ func CanAccess(accessorTier, factTier KnowledgeTier) bool {
 	return TierLevel(accessorTier) >= TierLevel(factTier)
 }
 
-// Worldview defines era or ontological boundary for knowledge expansion (Schema v1).
+// Worldview defines the scope of graph knowledge available (KAC v1.1).
+// MVP behavior: worldview is a no-op filter except for 'blind', until
+// temporal/structural metadata exists in the graph.
 type Worldview string
 
 const (
-	WorldviewModern    Worldview = "modern"     // Default: full access to public entities
-	WorldviewPreModern Worldview = "pre-modern" // Ancient NPCs (e.g., Arkanthys)
-	WorldviewIsolated  Worldview = "isolated"   // Local-only intelligence
-	WorldviewOmniscient Worldview = "omniscient" // Narrators, DM tools
-	WorldviewBlind     Worldview = "blind"      // Knows nothing; reacts but doesn't inform
+	WorldviewModern   Worldview = "modern"   // Default: sees entire graph
+	WorldviewAncient  Worldview = "ancient"  // Historical/pre-modern facts only (when metadata exists)
+	WorldviewTimeless Worldview = "timeless" // Structural, non-event-based facts (when metadata exists)
+	WorldviewLocal    Worldview = "local"    // Facts tied to NPC's own entities/region
+	WorldviewBlind    Worldview = "blind"    // No graph facts unless explicitly added
+
+	// Legacy aliases (mapped to KAC v1.1 equivalents)
+	WorldviewPreModern  Worldview = "pre-modern" // Legacy: maps to ancient
+	WorldviewIsolated   Worldview = "isolated"   // Legacy: maps to local
+	WorldviewOmniscient Worldview = "omniscient" // Legacy: maps to modern
 )
 
 // ValidateWorldview checks if a worldview value is valid.
 func ValidateWorldview(wv Worldview) bool {
 	switch wv {
-	case WorldviewModern, WorldviewPreModern, WorldviewIsolated, WorldviewOmniscient, WorldviewBlind, "":
+	case WorldviewModern, WorldviewAncient, WorldviewTimeless, WorldviewLocal, WorldviewBlind,
+		WorldviewPreModern, WorldviewIsolated, WorldviewOmniscient, // Legacy aliases
+		"":
 		return true
 	default:
 		return false
 	}
 }
 
-// NormalizeWorldview returns the worldview with default handling.
+// NormalizeWorldview returns the worldview with default handling and legacy mapping.
 func NormalizeWorldview(wv Worldview) Worldview {
-	if wv == "" {
+	switch wv {
+	case "":
 		return WorldviewModern
+	case WorldviewPreModern:
+		return WorldviewAncient
+	case WorldviewIsolated:
+		return WorldviewLocal
+	case WorldviewOmniscient:
+		return WorldviewModern
+	default:
+		return wv
 	}
-	return wv
 }
 
 // SelectedFact represents a fact selected for injection with metadata.

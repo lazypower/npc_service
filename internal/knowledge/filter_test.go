@@ -35,7 +35,7 @@ func TestNPCKnowledgeConfig_Normalize(t *testing.T) {
 			},
 		},
 		{
-			name: "legacy secret tier normalized to private",
+			name: "secret is now a distinct tier (KAC v1.1)",
 			input: NPCKnowledgeConfig{
 				DefaultLevel: TierSecret,
 				Entities: []NPCEntityAccess{
@@ -43,15 +43,15 @@ func TestNPCKnowledgeConfig_Normalize(t *testing.T) {
 				},
 			},
 			expected: NPCKnowledgeConfig{
-				DefaultLevel: TierPrivate,
+				DefaultLevel: TierSecret,
 				Worldview:    WorldviewModern,
 				Entities: []NPCEntityAccess{
-					{EntityID: "test", Level: TierPrivate},
+					{EntityID: "test", Level: TierSecret},
 				},
 			},
 		},
 		{
-			name: "schema v1 tiers unchanged",
+			name: "legacy worldview pre-modern normalized to ancient",
 			input: NPCKnowledgeConfig{
 				DefaultLevel: TierInsider,
 				Worldview:    WorldviewPreModern,
@@ -62,11 +62,31 @@ func TestNPCKnowledgeConfig_Normalize(t *testing.T) {
 			},
 			expected: NPCKnowledgeConfig{
 				DefaultLevel: TierInsider,
-				Worldview:    WorldviewPreModern,
+				Worldview:    WorldviewAncient,
 				Entities: []NPCEntityAccess{
 					{EntityID: "entity1", Level: TierPublic},
 					{EntityID: "entity2", Level: TierForbidden},
 				},
+			},
+		},
+		{
+			name: "legacy worldview isolated normalized to local",
+			input: NPCKnowledgeConfig{
+				Worldview: WorldviewIsolated,
+			},
+			expected: NPCKnowledgeConfig{
+				DefaultLevel: TierPublic,
+				Worldview:    WorldviewLocal,
+			},
+		},
+		{
+			name: "legacy worldview omniscient normalized to modern",
+			input: NPCKnowledgeConfig{
+				Worldview: WorldviewOmniscient,
+			},
+			expected: NPCKnowledgeConfig{
+				DefaultLevel: TierPublic,
+				Worldview:    WorldviewModern,
 			},
 		},
 	}
@@ -237,14 +257,15 @@ func TestFilter_IsFactAllowed_EntityWhitelist(t *testing.T) {
 	}
 }
 
-func TestFilter_IsFactAllowed_EntityBlacklist(t *testing.T) {
+func TestFilter_IsFactAllowed_EntityDeny(t *testing.T) {
+	// Test with KAC v1.1 Deny field
 	config := &NPCKnowledgeConfig{
 		DefaultLevel: TierPublic,
 		Entities: []NPCEntityAccess{
 			{
-				EntityID:       "test",
-				Level:          TierPublic,
-				ForbiddenFacts: []string{"secret-fact"},
+				EntityID: "test",
+				Level:    TierPublic,
+				Deny:     []string{"secret-fact"},
 			},
 		},
 	}
@@ -252,16 +273,39 @@ func TestFilter_IsFactAllowed_EntityBlacklist(t *testing.T) {
 	filter := NewFilter(config, TierPublic)
 	entity := &Entity{ID: "test"}
 
-	// Forbidden fact
-	forbidden := &Fact{ID: "secret-fact", Text: "Secret"}
-	if filter.IsFactAllowed(entity, forbidden) {
-		t.Error("Fact in blacklist should be forbidden")
+	// Denied fact
+	denied := &Fact{ID: "secret-fact", Text: "Secret"}
+	if filter.IsFactAllowed(entity, denied) {
+		t.Error("Fact in deny list should be forbidden")
 	}
 
-	// Not in blacklist
+	// Not in deny list
 	allowed := &Fact{ID: "other-fact", Text: "Other"}
 	if !filter.IsFactAllowed(entity, allowed) {
-		t.Error("Fact not in blacklist should be allowed")
+		t.Error("Fact not in deny list should be allowed")
+	}
+}
+
+func TestFilter_IsFactAllowed_LegacyForbiddenFacts(t *testing.T) {
+	// Test backward compatibility with legacy ForbiddenFacts field
+	config := &NPCKnowledgeConfig{
+		DefaultLevel: TierPublic,
+		Entities: []NPCEntityAccess{
+			{
+				EntityID:       "test",
+				Level:          TierPublic,
+				ForbiddenFacts: []string{"legacy-secret"},
+			},
+		},
+	}
+
+	filter := NewFilter(config, TierPublic)
+	entity := &Entity{ID: "test"}
+
+	// Legacy forbidden fact
+	forbidden := &Fact{ID: "legacy-secret", Text: "Secret"}
+	if filter.IsFactAllowed(entity, forbidden) {
+		t.Error("Fact in legacy forbidden_facts should be denied")
 	}
 }
 
@@ -398,14 +442,14 @@ func TestValidateTier(t *testing.T) {
 		tier  KnowledgeTier
 		valid bool
 	}{
-		// Schema v1 canonical
+		// KAC v1.1 canonical (5-level hierarchy)
 		{TierPublic, true},
 		{TierPrivate, true},
 		{TierInsider, true},
-		{TierForbidden, true},
-		// Legacy (accepted for backward compat)
-		{TierRumors, true},
 		{TierSecret, true},
+		{TierForbidden, true},
+		// Legacy alias (accepted for backward compat)
+		{TierRumors, true},
 		// Invalid
 		{"unknown", false},
 		{"", false},
@@ -426,12 +470,19 @@ func TestValidateWorldview(t *testing.T) {
 		wv    Worldview
 		valid bool
 	}{
+		// KAC v1.1 canonical
 		{WorldviewModern, true},
+		{WorldviewAncient, true},
+		{WorldviewTimeless, true},
+		{WorldviewLocal, true},
+		{WorldviewBlind, true},
+		// Legacy aliases (accepted for backward compat)
 		{WorldviewPreModern, true},
 		{WorldviewIsolated, true},
 		{WorldviewOmniscient, true},
-		{WorldviewBlind, true},
-		{"", true}, // Empty is valid (defaults to modern)
+		// Valid empty (defaults to modern)
+		{"", true},
+		// Invalid
 		{"unknown", false},
 	}
 
@@ -442,5 +493,61 @@ func TestValidateWorldview(t *testing.T) {
 				t.Errorf("ValidateWorldview(%q) = %v, want %v", tt.wv, got, tt.valid)
 			}
 		})
+	}
+}
+
+func TestFilter_KACPriorityOrder(t *testing.T) {
+	// Test KAC v1.1 priority: rule allow > entity allow > worldview > entity deny > rule deny
+	config := &NPCKnowledgeConfig{
+		DefaultLevel: TierPublic,
+		Worldview:    WorldviewBlind, // Would block everything
+		Entities: []NPCEntityAccess{
+			{
+				EntityID:     "test",
+				Level:        TierPublic,
+				AllowedFacts: []string{"entity-allowed"},
+				Deny:         []string{"entity-denied"},
+			},
+		},
+		Rules: []NPCKnowledgeRule{
+			{
+				MatchWorld: []string{"test-world"},
+				Allow:      []string{"rule-allowed"},
+				Deny:       []string{"rule-denied"},
+			},
+		},
+	}
+
+	filter := NewFilter(config, TierPublic)
+	entity := &Entity{ID: "test", World: "test-world"}
+
+	// Priority 2: Rule allow beats worldview blind
+	ruleAllowed := &Fact{ID: "rule-allowed", Text: "Rule allowed"}
+	if !filter.IsFactAllowed(entity, ruleAllowed) {
+		t.Error("Rule allow should beat worldview blind")
+	}
+
+	// Priority 3: Entity allow beats worldview blind
+	entityAllowed := &Fact{ID: "entity-allowed", Text: "Entity allowed"}
+	if !filter.IsFactAllowed(entity, entityAllowed) {
+		t.Error("Entity allow should beat worldview blind")
+	}
+
+	// Priority 4: Worldview blind blocks unlisted facts
+	unlisted := &Fact{ID: "random-fact", Text: "Random"}
+	if filter.IsFactAllowed(entity, unlisted) {
+		t.Error("Worldview blind should block unlisted facts")
+	}
+
+	// Priority 5: Entity deny blocks fact
+	entityDenied := &Fact{ID: "entity-denied", Text: "Entity denied"}
+	if filter.IsFactAllowed(entity, entityDenied) {
+		t.Error("Entity deny should block fact")
+	}
+
+	// Priority 6: Rule deny blocks fact
+	ruleDenied := &Fact{ID: "rule-denied", Text: "Rule denied"}
+	if filter.IsFactAllowed(entity, ruleDenied) {
+		t.Error("Rule deny should block fact")
 	}
 }

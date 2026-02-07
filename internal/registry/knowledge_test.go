@@ -55,8 +55,9 @@ func TestGetKnowledgeConfig(t *testing.T) {
 				if cfg.DefaultLevel != knowledge.TierInsider {
 					t.Errorf("DefaultLevel = %q, want %q", cfg.DefaultLevel, knowledge.TierInsider)
 				}
-				if cfg.Worldview != knowledge.WorldviewPreModern {
-					t.Errorf("Worldview = %q, want %q", cfg.Worldview, knowledge.WorldviewPreModern)
+				// pre-modern normalizes to ancient per KAC v1.1
+				if cfg.Worldview != knowledge.WorldviewAncient {
+					t.Errorf("Worldview = %q, want %q", cfg.Worldview, knowledge.WorldviewAncient)
 				}
 				if len(cfg.Entities) != 1 {
 					t.Errorf("Entities len = %d, want 1", len(cfg.Entities))
@@ -82,12 +83,13 @@ func TestGetKnowledgeConfig(t *testing.T) {
 			},
 			wantNil: false,
 			checkFunc: func(t *testing.T, cfg *knowledge.NPCKnowledgeConfig) {
-				// Legacy tiers should be normalized to private
+				// KAC v1.1: rumors -> private (legacy alias)
 				if cfg.DefaultLevel != knowledge.TierPrivate {
 					t.Errorf("DefaultLevel = %q, want %q (normalized from rumors)", cfg.DefaultLevel, knowledge.TierPrivate)
 				}
-				if len(cfg.Entities) > 0 && cfg.Entities[0].Level != knowledge.TierPrivate {
-					t.Errorf("Entities[0].Level = %q, want %q (normalized from secret)", cfg.Entities[0].Level, knowledge.TierPrivate)
+				// KAC v1.1: secret is now a valid tier (not legacy), should remain unchanged
+				if len(cfg.Entities) > 0 && cfg.Entities[0].Level != knowledge.TierSecret {
+					t.Errorf("Entities[0].Level = %q, want %q", cfg.Entities[0].Level, knowledge.TierSecret)
 				}
 			},
 		},
