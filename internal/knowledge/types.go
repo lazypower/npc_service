@@ -55,30 +55,56 @@ type RelatedEntity struct {
 	GraphEntityID string `yaml:"_graph_entity_id,omitempty"`
 }
 
-// KnowledgeTier represents knowledge access levels.
+// KnowledgeTier represents knowledge access levels (Schema v1).
 type KnowledgeTier string
 
 const (
 	TierPublic    KnowledgeTier = "public"
-	TierRumors    KnowledgeTier = "rumors"
+	TierPrivate   KnowledgeTier = "private"
 	TierInsider   KnowledgeTier = "insider"
-	TierSecret    KnowledgeTier = "secret"
 	TierForbidden KnowledgeTier = "forbidden"
+
+	// Legacy tiers (mapped to schema v1 equivalents)
+	TierRumors KnowledgeTier = "rumors" // Legacy: maps to private
+	TierSecret KnowledgeTier = "secret" // Legacy: maps to private
 )
+
+// NormalizeTier converts legacy tier values to schema v1 equivalents.
+func NormalizeTier(tier KnowledgeTier) KnowledgeTier {
+	switch tier {
+	case TierRumors, TierSecret:
+		return TierPrivate
+	case TierPublic, TierPrivate, TierInsider, TierForbidden:
+		return tier
+	default:
+		return TierPublic // Unknown defaults to public
+	}
+}
+
+// ValidateTier checks if a tier value is valid (including legacy values).
+func ValidateTier(tier KnowledgeTier) bool {
+	switch tier {
+	case TierPublic, TierPrivate, TierInsider, TierForbidden,
+		TierRumors, TierSecret: // Accept legacy values
+		return true
+	default:
+		return false
+	}
+}
 
 // TierLevel returns the numeric level for a tier (higher = more restricted).
 func TierLevel(tier KnowledgeTier) int {
-	switch tier {
+	// Normalize first to handle legacy values
+	normalized := NormalizeTier(tier)
+	switch normalized {
 	case TierPublic:
 		return 0
-	case TierRumors:
+	case TierPrivate:
 		return 1
 	case TierInsider:
 		return 2
-	case TierSecret:
-		return 3
 	case TierForbidden:
-		return 4
+		return 3
 	default:
 		return 0 // Unknown defaults to public
 	}
@@ -87,6 +113,35 @@ func TierLevel(tier KnowledgeTier) int {
 // CanAccess returns true if the accessor tier can see facts at the target tier.
 func CanAccess(accessorTier, factTier KnowledgeTier) bool {
 	return TierLevel(accessorTier) >= TierLevel(factTier)
+}
+
+// Worldview defines era or ontological boundary for knowledge expansion (Schema v1).
+type Worldview string
+
+const (
+	WorldviewModern    Worldview = "modern"     // Default: full access to public entities
+	WorldviewPreModern Worldview = "pre-modern" // Ancient NPCs (e.g., Arkanthys)
+	WorldviewIsolated  Worldview = "isolated"   // Local-only intelligence
+	WorldviewOmniscient Worldview = "omniscient" // Narrators, DM tools
+	WorldviewBlind     Worldview = "blind"      // Knows nothing; reacts but doesn't inform
+)
+
+// ValidateWorldview checks if a worldview value is valid.
+func ValidateWorldview(wv Worldview) bool {
+	switch wv {
+	case WorldviewModern, WorldviewPreModern, WorldviewIsolated, WorldviewOmniscient, WorldviewBlind, "":
+		return true
+	default:
+		return false
+	}
+}
+
+// NormalizeWorldview returns the worldview with default handling.
+func NormalizeWorldview(wv Worldview) Worldview {
+	if wv == "" {
+		return WorldviewModern
+	}
+	return wv
 }
 
 // SelectedFact represents a fact selected for injection with metadata.

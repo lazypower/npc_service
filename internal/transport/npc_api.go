@@ -35,16 +35,18 @@ type apiMeta struct {
 
 // NPC DTOs
 type npcSummary struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name,omitempty"`
-	Voice              string `json:"voice,omitempty"`
-	HasKnowledgeConfig bool   `json:"has_knowledge_config"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name,omitempty"`
+	Voice              string   `json:"voice,omitempty"`
+	Tags               []string `json:"tags,omitempty"`
+	HasKnowledgeConfig bool     `json:"has_knowledge_config"`
 }
 
 type npcDetail struct {
 	ID          string         `json:"id"`
 	Name        string         `json:"name,omitempty"`
 	Voice       string         `json:"voice,omitempty"`
+	Tags        []string       `json:"tags,omitempty"`
 	Body        string         `json:"body"`
 	Frontmatter map[string]any `json:"frontmatter,omitempty"`
 }
@@ -55,16 +57,18 @@ type npcListResponse struct {
 }
 
 type npcCreateRequest struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name,omitempty"`
-	Voice       string         `json:"voice,omitempty"`
-	Body        string         `json:"body"`
-	Knowledge   map[string]any `json:"knowledge,omitempty"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name,omitempty"`
+	Voice     string         `json:"voice,omitempty"`
+	Tags      []string       `json:"tags,omitempty"`
+	Body      string         `json:"body"`
+	Knowledge map[string]any `json:"knowledge,omitempty"`
 }
 
 type npcUpdateRequest struct {
 	Name      string         `json:"name,omitempty"`
 	Voice     string         `json:"voice,omitempty"`
+	Tags      []string       `json:"tags,omitempty"`
 	Body      string         `json:"body,omitempty"`
 	Knowledge map[string]any `json:"knowledge,omitempty"`
 }
@@ -104,6 +108,7 @@ func (h *NPCAPIHandler) listNPCs(w http.ResponseWriter, r *http.Request) {
 			ID:                 p.ID,
 			Name:               p.Name,
 			Voice:              p.Voice,
+			Tags:               registry.GetTags(p),
 			HasKnowledgeConfig: hasKnowledge,
 		})
 	}
@@ -130,6 +135,7 @@ func (h *NPCAPIHandler) getNPC(w http.ResponseWriter, r *http.Request, npcID str
 			ID:          persona.ID,
 			Name:        persona.Name,
 			Voice:       persona.Voice,
+			Tags:        registry.GetTags(persona),
 			Body:        persona.Body,
 			Frontmatter: persona.Frontmatter,
 		},
@@ -164,6 +170,9 @@ func (h *NPCAPIHandler) createNPC(w http.ResponseWriter, r *http.Request) {
 	if req.Voice != "" {
 		frontmatter["voice"] = req.Voice
 	}
+	if len(req.Tags) > 0 {
+		frontmatter["tags"] = req.Tags
+	}
 	if req.Knowledge != nil {
 		frontmatter["knowledge"] = req.Knowledge
 	}
@@ -174,6 +183,15 @@ func (h *NPCAPIHandler) createNPC(w http.ResponseWriter, r *http.Request) {
 		Voice:       req.Voice,
 		Frontmatter: frontmatter,
 		Body:        req.Body,
+	}
+
+	// Validate knowledge config if provided (use raw config before normalization)
+	if req.Knowledge != nil {
+		cfg := registry.GetRawKnowledgeConfig(persona)
+		if err := registry.ValidateKnowledgeConfig(cfg); err != nil {
+			h.sendError(w, http.StatusBadRequest, "INVALID_KNOWLEDGE_CONFIG", err.Error())
+			return
+		}
 	}
 
 	if err := h.Reg.Add(persona); err != nil {
@@ -197,6 +215,7 @@ func (h *NPCAPIHandler) createNPC(w http.ResponseWriter, r *http.Request) {
 			ID:          persona.ID,
 			Name:        persona.Name,
 			Voice:       persona.Voice,
+			Tags:        req.Tags,
 			Body:        persona.Body,
 			Frontmatter: persona.Frontmatter,
 		},
@@ -227,6 +246,9 @@ func (h *NPCAPIHandler) updateNPC(w http.ResponseWriter, r *http.Request, npcID 
 	if req.Voice != "" {
 		frontmatter["voice"] = req.Voice
 	}
+	if len(req.Tags) > 0 {
+		frontmatter["tags"] = req.Tags
+	}
 	if req.Knowledge != nil {
 		frontmatter["knowledge"] = req.Knowledge
 	}
@@ -237,6 +259,15 @@ func (h *NPCAPIHandler) updateNPC(w http.ResponseWriter, r *http.Request, npcID 
 		Voice:       req.Voice,
 		Frontmatter: frontmatter,
 		Body:        req.Body,
+	}
+
+	// Validate knowledge config if provided (use raw config before normalization)
+	if req.Knowledge != nil {
+		cfg := registry.GetRawKnowledgeConfig(persona)
+		if err := registry.ValidateKnowledgeConfig(cfg); err != nil {
+			h.sendError(w, http.StatusBadRequest, "INVALID_KNOWLEDGE_CONFIG", err.Error())
+			return
+		}
 	}
 
 	if err := h.Reg.Update(npcID, persona); err != nil {
@@ -256,6 +287,7 @@ func (h *NPCAPIHandler) updateNPC(w http.ResponseWriter, r *http.Request, npcID 
 			ID:          persona.ID,
 			Name:        persona.Name,
 			Voice:       persona.Voice,
+			Tags:        req.Tags,
 			Body:        persona.Body,
 			Frontmatter: persona.Frontmatter,
 		},
@@ -287,11 +319,23 @@ func (h *NPCAPIHandler) patchNPC(w http.ResponseWriter, r *http.Request, npcID s
 		existing.Voice = req.Voice
 		existing.Frontmatter["voice"] = req.Voice
 	}
+	if len(req.Tags) > 0 {
+		existing.Frontmatter["tags"] = req.Tags
+	}
 	if req.Body != "" {
 		existing.Body = req.Body
 	}
 	if req.Knowledge != nil {
 		existing.Frontmatter["knowledge"] = req.Knowledge
+	}
+
+	// Validate knowledge config if updated (use raw config before normalization)
+	if req.Knowledge != nil {
+		cfg := registry.GetRawKnowledgeConfig(existing)
+		if err := registry.ValidateKnowledgeConfig(cfg); err != nil {
+			h.sendError(w, http.StatusBadRequest, "INVALID_KNOWLEDGE_CONFIG", err.Error())
+			return
+		}
 	}
 
 	if err := h.Reg.Update(npcID, existing); err != nil {
@@ -307,6 +351,7 @@ func (h *NPCAPIHandler) patchNPC(w http.ResponseWriter, r *http.Request, npcID s
 			ID:          existing.ID,
 			Name:        existing.Name,
 			Voice:       existing.Voice,
+			Tags:        registry.GetTags(existing),
 			Body:        existing.Body,
 			Frontmatter: existing.Frontmatter,
 		},

@@ -326,3 +326,192 @@ func TestNPCAPIHandler_CreateNPC_WithKnowledge(t *testing.T) {
 		t.Errorf("Expected default_level 'public', got %v", knowledge["default_level"])
 	}
 }
+
+func TestNPCAPIHandler_CreateNPC_WithTags(t *testing.T) {
+	reg := setupTestRegistry(t)
+	handler := &NPCAPIHandler{Reg: reg}
+
+	body := `{
+		"id": "arkanthys",
+		"name": "Arkanthys",
+		"body": "You are an ancient oracle.",
+		"tags": ["ancient", "oracle", "vaultbound"]
+	}`
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/npcs", bytes.NewBufferString(body))
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Errorf("Expected status 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify tags in response
+	var resp apiResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+
+	data := resp.Data.(map[string]any)
+	tags := data["tags"].([]any)
+	if len(tags) != 3 {
+		t.Errorf("Expected 3 tags, got %d", len(tags))
+	}
+
+	// Verify tags in registry
+	p, _ := reg.Get("arkanthys")
+	storedTags := registry.GetTags(p)
+	if len(storedTags) != 3 {
+		t.Errorf("Expected 3 stored tags, got %d", len(storedTags))
+	}
+}
+
+func TestNPCAPIHandler_CreateNPC_InvalidKnowledge(t *testing.T) {
+	reg := setupTestRegistry(t)
+	handler := &NPCAPIHandler{Reg: reg}
+
+	// Invalid default_level
+	body := `{
+		"id": "invalid_npc",
+		"body": "Test body.",
+		"knowledge": {
+			"default_level": "invalid_tier"
+		}
+	}`
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/npcs", bytes.NewBufferString(body))
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400 for invalid knowledge, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp apiResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+
+	if resp.Error == nil || resp.Error.Code != "INVALID_KNOWLEDGE_CONFIG" {
+		t.Errorf("Expected INVALID_KNOWLEDGE_CONFIG error, got %+v", resp.Error)
+	}
+}
+
+func TestNPCAPIHandler_CreateNPC_InvalidEntityLevel(t *testing.T) {
+	reg := setupTestRegistry(t)
+	handler := &NPCAPIHandler{Reg: reg}
+
+	// Entity with missing level
+	body := `{
+		"id": "invalid_npc",
+		"body": "Test body.",
+		"knowledge": {
+			"entities": [
+				{"entity_id": "test", "level": ""}
+			]
+		}
+	}`
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/npcs", bytes.NewBufferString(body))
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400 for missing entity level, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestNPCAPIHandler_CreateNPC_SchemaV1Full(t *testing.T) {
+	reg := setupTestRegistry(t)
+	handler := &NPCAPIHandler{Reg: reg}
+
+	// Full Schema v1 NPC
+	body := `{
+		"id": "lorekeeper_v1",
+		"name": "The Lorekeeper",
+		"voice": "female_1",
+		"tags": ["ancient", "knowledge"],
+		"body": "You are the Lorekeeper.",
+		"knowledge": {
+			"default_level": "public",
+			"worldview": "modern",
+			"entities": [
+				{
+					"entity_id": "crystal_caves",
+					"level": "insider",
+					"allowed_facts": ["origin_story"]
+				}
+			],
+			"rules": [
+				{
+					"match_world": ["thren"],
+					"allow": ["deep_history"]
+				}
+			]
+		}
+	}`
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v2/npcs", bytes.NewBufferString(body))
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Errorf("Expected status 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify full config stored
+	p, ok := reg.Get("lorekeeper_v1")
+	if !ok {
+		t.Fatal("NPC was not created")
+	}
+
+	cfg := registry.GetKnowledgeConfig(p)
+	if cfg == nil {
+		t.Fatal("Expected knowledge config")
+	}
+
+	if cfg.Worldview != "modern" {
+		t.Errorf("Expected worldview 'modern', got %q", cfg.Worldview)
+	}
+
+	if len(cfg.Entities) != 1 {
+		t.Errorf("Expected 1 entity, got %d", len(cfg.Entities))
+	}
+
+	if len(cfg.Rules) != 1 {
+		t.Errorf("Expected 1 rule, got %d", len(cfg.Rules))
+	}
+}
+
+func TestNPCAPIHandler_PatchNPC_WithTags(t *testing.T) {
+	reg := setupTestRegistry(t)
+	handler := &NPCAPIHandler{Reg: reg}
+
+	// Add tags via PATCH
+	body := `{"tags": ["patched", "tags"]}`
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/v2/npcs/test_npc", bytes.NewBufferString(body))
+	w := httptest.NewRecorder()
+
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("Expected status 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Verify tags in response
+	var resp apiResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+
+	data := resp.Data.(map[string]any)
+	tags := data["tags"].([]any)
+	if len(tags) != 2 {
+		t.Errorf("Expected 2 tags, got %d", len(tags))
+	}
+}

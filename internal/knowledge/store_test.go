@@ -97,11 +97,15 @@ func TestTierLevel(t *testing.T) {
 		tier  KnowledgeTier
 		level int
 	}{
+		// Schema v1 canonical tiers
 		{TierPublic, 0},
-		{TierRumors, 1},
+		{TierPrivate, 1},
 		{TierInsider, 2},
-		{TierSecret, 3},
-		{TierForbidden, 4},
+		{TierForbidden, 3},
+		// Legacy tiers normalize to private (level 1)
+		{TierRumors, 1},
+		{TierSecret, 1},
+		// Unknown defaults to public
 		{"unknown", 0},
 	}
 
@@ -121,14 +125,21 @@ func TestCanAccess(t *testing.T) {
 		fact     KnowledgeTier
 		want     bool
 	}{
+		// Schema v1 canonical tiers
 		{TierPublic, TierPublic, true},
-		{TierPublic, TierRumors, false},
+		{TierPublic, TierPrivate, false},
+		{TierPrivate, TierPublic, true},
+		{TierPrivate, TierPrivate, true},
+		{TierPrivate, TierInsider, false},
 		{TierInsider, TierPublic, true},
-		{TierInsider, TierRumors, true},
+		{TierInsider, TierPrivate, true},
 		{TierInsider, TierInsider, true},
-		{TierInsider, TierSecret, false},
-		{TierSecret, TierSecret, true},
+		{TierInsider, TierForbidden, false},
 		{TierForbidden, TierForbidden, true},
+		// Legacy tiers normalize to private
+		{TierPublic, TierRumors, false},    // rumors -> private, public can't access
+		{TierPrivate, TierRumors, true},    // rumors -> private, private can access
+		{TierInsider, TierSecret, true},    // secret -> private, insider can access
 	}
 
 	for _, tt := range tests {
