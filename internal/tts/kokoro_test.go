@@ -318,6 +318,7 @@ func TestKokoroAdapter_Stream_ContextCanceled(t *testing.T) {
 	adapter := NewKokoroAdapter(cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	ch, err := adapter.Stream(ctx, "Test")
 	if err != nil {

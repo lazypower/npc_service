@@ -52,7 +52,7 @@ func newExecutorWithClassifier(store classifierqueue.VectorStore, response strin
 	postQueue := classifierqueue.New(5, post.New(), store)
 	postQueue.Start()
 
-	return executor.New(queue, policy, shaper, pre.New(), postQueue, nil) // nil knowledge middleware
+	return executor.New(queue, policy, shaper, pre.New(), postQueue, nil, executor.DebugConfig{}) // nil knowledge middleware
 }
 
 func TestClassifierPipelineInsertsChunk(t *testing.T) {

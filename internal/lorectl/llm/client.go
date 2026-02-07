@@ -127,6 +127,7 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	}
 
 	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	httpReq, err := http.NewRequestWithContext(reqCtx, "POST", c.BaseURL+"/generate", bytes.NewReader(body))
 	if err != nil {
@@ -141,7 +142,6 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	signalCtx, stopSignal := signal.NotifyContext(reqCtx, os.Interrupt)
 	defer stopSignal()
 	httpReq = httpReq.WithContext(signalCtx)
-	defer cancel()
 
 	resp, err := c.HTTPClient.Do(httpReq)
 	if err != nil {
