@@ -1,0 +1,25 @@
+# Asterine IDE development tasks
+
+# Run development server
+dev:
+    npm run dev -- --host --port 5173
+
+# Build for production
+build:
+    npm run build
+
+# Run TypeScript check
+check:
+    npm run check
+
+# Run tests
+test:
+    npm run test
+
+# Install dependencies
+install:
+    npm install
+
+# Clean build artifacts
+clean:
+    rm -rf build .svelte-kit node_modules

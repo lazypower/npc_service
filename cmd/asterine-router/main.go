@@ -4,8 +4,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"npc_service/internal/classifier/post"
@@ -24,7 +26,33 @@ import (
 	"npc_service/internal/transport"
 	"npc_service/internal/tts"
 	"npc_service/internal/vectorstore"
+	asterineide "npc_service/ui/asterine-ide"
 )
+
+// spaHandler wraps a file server to fall back to index.html for SPA routing
+func spaHandler(fileServer http.Handler, staticFS fs.FS, indexHTML []byte) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path == "" {
+			path = "index.html"
+		}
+
+		// Check if file exists in the embedded FS
+		if _, err := fs.Stat(staticFS, path); err != nil {
+			// For SPA routing, serve index.html for non-asset paths
+			if !strings.HasPrefix(r.URL.Path, "/_app/") &&
+				!strings.HasPrefix(r.URL.Path, "/api/") &&
+				!strings.HasPrefix(r.URL.Path, "/ws/") &&
+				!strings.Contains(r.URL.Path, ".") {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Write(indexHTML)
+				return
+			}
+		}
+
+		fileServer.ServeHTTP(w, r)
+	})
+}
 
 // cors middleware for local development
 func cors(next http.Handler) http.Handler {
@@ -140,15 +168,17 @@ func main() {
 
 	// Initialize knowledge middleware (optional)
 	var knowledgeMiddleware *knowledge.Middleware
+	var knowledgeStore *knowledge.Store
 	if cfg.Knowledge.Enabled && cfg.Knowledge.EntitiesDir != "" {
 		// Apply default knowledge level to store config
 		storeCfg := knowledge.DefaultStoreConfig()
 		if cfg.Knowledge.DefaultKnowledgeLevel != "" {
 			storeCfg.DefaultTier = knowledge.KnowledgeTier(cfg.Knowledge.DefaultKnowledgeLevel)
 		}
-		knowledgeStore, err := knowledge.LoadFromDir(cfg.Knowledge.EntitiesDir, storeCfg)
-		if err != nil {
-			log.Printf("WARNING: Knowledge store load failed: %v (knowledge disabled)", err)
+		var loadErr error
+		knowledgeStore, loadErr = knowledge.LoadFromDir(cfg.Knowledge.EntitiesDir, storeCfg)
+		if loadErr != nil {
+			log.Printf("WARNING: Knowledge store load failed: %v (knowledge disabled)", loadErr)
 		} else {
 			// Configure middleware with LCRM settings
 			memoryBias := cfg.Knowledge.ResolutionMemoryBias
@@ -259,11 +289,30 @@ func main() {
 	mux.Handle("/api/v2/npcs/", npcAPIHandler)
 	log.Println("NPC API endpoints registered: /api/v2/npcs")
 
+	// Graph API (read-only knowledge graph)
+	if knowledgeStore != nil {
+		graphAPIHandler := transport.NewGraphAPIHandler(knowledgeStore)
+		mux.Handle("/api/v1/graph/", graphAPIHandler)
+		log.Printf("Graph API endpoints registered: /api/v1/graph/{entities,claims,relations}")
+	}
+
 	// Add a simple health check endpoint
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintf(w, "OK - %d sessions active\n", store.Size())
 	})
+
+	// Serve embedded static IDE files
+	if buildFS, err := fs.Sub(asterineide.Build, "build"); err == nil {
+		// Check if the embedded FS has content (index.html exists)
+		if indexHTML, err := fs.ReadFile(buildFS, "index.html"); err == nil {
+			ideFS := http.FileServer(http.FS(buildFS))
+			mux.Handle("/", spaHandler(ideFS, buildFS, indexHTML))
+			log.Println("IDE static files served from embedded bundle")
+		} else {
+			log.Println("IDE not available: run 'just ide-build' to embed static files")
+		}
+	}
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
 
@@ -282,6 +331,9 @@ func main() {
 	log.Printf("WebSocket endpoint: ws://localhost%s/ws/v1", addr)
 	log.Printf("HTTP endpoint: http://localhost%s/v1/interact", addr)
 	log.Printf("NPC API: http://localhost%s/api/v2/npcs", addr)
+	if knowledgeStore != nil {
+		log.Printf("Graph API: http://localhost%s/api/v1/graph/", addr)
+	}
 	log.Printf("Audio files: http://localhost%s/audio/", addr)
 	log.Printf("Health check: http://localhost%s/health", addr)
 

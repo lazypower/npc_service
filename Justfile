@@ -146,6 +146,42 @@ log:
 pre-commit: check test build
     @echo "✅ Pre-commit checks passed!"
 
+# === IDE COMMANDS ===
+
+# Build IDE for production
+ide-build:
+    @echo "Building Asterine IDE..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run build"
+
+# Run IDE development server
+ide-dev:
+    @echo "Starting Asterine IDE dev server..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run dev -- --host"
+
+# Install IDE dependencies
+ide-install:
+    @echo "Installing IDE dependencies..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm install"
+
+# Check IDE TypeScript
+ide-check:
+    @echo "Checking IDE TypeScript..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run check"
+
+# Run IDE tests
+ide-test:
+    @echo "Running IDE tests..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run test"
+
+# Clean IDE build artifacts
+ide-clean:
+    @echo "Cleaning IDE build artifacts..."
+    rm -rf ui/asterine-ide/build ui/asterine-ide/.svelte-kit ui/asterine-ide/node_modules
+
+# Build everything (IDE first, then router with embedded files)
+build-with-ide: ide-build build
+    @echo "✅ Built router with embedded IDE"
+
 # Start Ollama with recommended model
 ollama:
     @echo "Starting Ollama with qwen2.5:3b..."

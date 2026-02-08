@@ -1,0 +1,156 @@
+import { writable, derived, get } from 'svelte/store';
+import type { WSInteractRequest, WSFrame } from '$lib/api/types';
+
+export interface Message {
+	role: 'user' | 'npc';
+	content: string;
+	timestamp: number;
+}
+
+// Chat state
+export const messages = writable<Message[]>([]);
+export const currentNpcId = writable<string | null>(null);
+export const sessionId = writable<string>(crypto.randomUUID());
+export const isStreaming = writable(false);
+export const streamingContent = writable('');
+export const connectionError = writable<string | null>(null);
+
+// WebSocket connection
+let ws: WebSocket | null = null;
+
+// Derived: has active session
+export const hasSession = derived(
+	[currentNpcId, sessionId],
+	([$currentNpcId, $sessionId]) => $currentNpcId !== null && $sessionId !== null
+);
+
+// Actions
+
+export function startSession(npcId: string): void {
+	currentNpcId.set(npcId);
+	sessionId.set(crypto.randomUUID());
+	messages.set([]);
+	connectionError.set(null);
+}
+
+export function resetSession(): void {
+	if (ws) {
+		ws.close();
+		ws = null;
+	}
+	currentNpcId.set(null);
+	sessionId.set(crypto.randomUUID());
+	messages.set([]);
+	isStreaming.set(false);
+	streamingContent.set('');
+	connectionError.set(null);
+}
+
+export function sendMessage(content: string): void {
+	const npcId = get(currentNpcId);
+	const sessId = get(sessionId);
+
+	if (!npcId || !sessId) {
+		connectionError.set('No active session');
+		return;
+	}
+
+	// Add user message to history
+	messages.update((msgs) => [
+		...msgs,
+		{
+			role: 'user',
+			content,
+			timestamp: Date.now()
+		}
+	]);
+
+	// Connect WebSocket if not connected
+	if (!ws || ws.readyState !== WebSocket.OPEN) {
+		connectWebSocket(npcId, sessId, content);
+	} else {
+		sendWSMessage(npcId, sessId, content);
+	}
+}
+
+function connectWebSocket(npcId: string, sessId: string, message: string): void {
+	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+	const host = window.location.host;
+	const wsUrl = `${protocol}//${host}/ws/v1`;
+
+	ws = new WebSocket(wsUrl);
+	isStreaming.set(true);
+	streamingContent.set('');
+
+	ws.onopen = () => {
+		connectionError.set(null);
+		sendWSMessage(npcId, sessId, message);
+	};
+
+	ws.onmessage = (event) => {
+		try {
+			const frame: WSFrame = JSON.parse(event.data);
+			handleFrame(frame);
+		} catch {
+			console.error('Failed to parse WebSocket message:', event.data);
+		}
+	};
+
+	ws.onerror = () => {
+		connectionError.set('WebSocket connection error');
+		isStreaming.set(false);
+	};
+
+	ws.onclose = () => {
+		isStreaming.set(false);
+	};
+}
+
+function sendWSMessage(npcId: string, sessId: string, message: string): void {
+	if (!ws || ws.readyState !== WebSocket.OPEN) {
+		connectionError.set('WebSocket not connected');
+		return;
+	}
+
+	const request: WSInteractRequest = {
+		type: 'interact.request',
+		npc: npcId,
+		session_id: sessId,
+		message
+	};
+
+	ws.send(JSON.stringify(request));
+	isStreaming.set(true);
+	streamingContent.set('');
+}
+
+function handleFrame(frame: WSFrame): void {
+	switch (frame.type) {
+		case 'interact.text':
+			streamingContent.update((content) => content + frame.delta);
+			break;
+		case 'interact.done':
+			finishMessage();
+			break;
+		case 'error':
+			connectionError.set(frame.msg);
+			isStreaming.set(false);
+			break;
+	}
+}
+
+function finishMessage(): void {
+	const content = get(streamingContent);
+	if (content) {
+		messages.update((msgs) => [
+			...msgs,
+			{
+				role: 'npc',
+				content,
+				timestamp: Date.now()
+			}
+		]);
+	}
+	isStreaming.set(false);
+	streamingContent.set('');
+}
