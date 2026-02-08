@@ -29,6 +29,10 @@ ui/asterine-ide/.svelte-kit/
 ui/asterine-ide/build/
 ui/asterine-ide/.devbox/
 
+# Playwright
+ui/asterine-ide/playwright-report/
+ui/asterine-ide/test-results/
+
 # Documentation artifacts
 AGENTS.md
 phase*.md

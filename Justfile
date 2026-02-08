@@ -168,10 +168,25 @@ ide-check:
     @echo "Checking IDE TypeScript..."
     devbox run -- bash -c "cd ui/asterine-ide && npm run check"
 
-# Run IDE tests
+# Run IDE unit tests
 ide-test:
-    @echo "Running IDE tests..."
+    @echo "Running IDE unit tests..."
     devbox run -- bash -c "cd ui/asterine-ide && npm run test"
+
+# Run IDE e2e tests (headless)
+ide-test-e2e:
+    @echo "Running IDE e2e tests..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run test:e2e"
+
+# Run IDE e2e tests with Playwright UI
+ide-test-e2e-ui:
+    @echo "Running IDE e2e tests with UI..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run test:e2e:ui"
+
+# Install Playwright browsers
+ide-install-browsers:
+    @echo "Installing Playwright browsers..."
+    devbox run -- bash -c "cd ui/asterine-ide && npx playwright install chromium"
 
 # Clean IDE build artifacts
 ide-clean:
