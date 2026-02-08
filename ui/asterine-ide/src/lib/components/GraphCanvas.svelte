@@ -89,9 +89,9 @@
 			// Remove all elements
 			cy!.elements().remove();
 
-			// Add nodes
+			// Add nodes with accessible attribute as string for Cytoscape selectors
 			const cyNodes = $allNodes.map((node) => ({
-				data: { ...node }
+				data: { ...node, accessible: String(node.accessible) }
 			}));
 
 			// Add edges

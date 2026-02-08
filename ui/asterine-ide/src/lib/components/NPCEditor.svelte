@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { selectedNpc, selectedNpcLoading, selectedNpcError, saveNpc } from '$lib/stores/npcs';
 	import { startSession } from '$lib/stores/session';
+	import { setKnowledgeFilter, clearKnowledgeFilter } from '$lib/stores/knowledgeFilter';
 	import type { KnowledgeTier, Worldview, KnowledgeConfig } from '$lib/api/types';
 
 	// Tier options with descriptions
@@ -29,9 +30,26 @@
 	let isDirty = $state(false);
 	let saveError = $state<string | null>(null);
 	let showKnowledgeInfo = $state(false);
+	let tooltipPosition = $state({ top: 0, left: 0 });
+	let helpButtonRef: HTMLButtonElement | null = $state(null);
 
 	// Track the NPC we're editing to detect changes
 	let currentNpcId = $state<string | null>(null);
+
+	function showTooltip() {
+		if (helpButtonRef) {
+			const rect = helpButtonRef.getBoundingClientRect();
+			tooltipPosition = {
+				top: rect.top,
+				left: rect.right + 8
+			};
+		}
+		showKnowledgeInfo = true;
+	}
+
+	function hideTooltip() {
+		showKnowledgeInfo = false;
+	}
 
 	// Original values for dirty checking
 	let originalBody = '';
@@ -78,6 +96,16 @@
 				editedVoice !== originalVoice ||
 				editedDefaultLevel !== originalDefaultLevel ||
 				editedWorldview !== originalWorldview;
+		}
+	});
+
+	// Sync knowledge tier and entities to graph filter for visualization
+	$effect(() => {
+		if ($selectedNpc) {
+			const knowledge = getKnowledgeConfig($selectedNpc.frontmatter);
+			setKnowledgeFilter(editedDefaultLevel, knowledge.entities || []);
+		} else {
+			clearKnowledgeFilter();
 		}
 	});
 
@@ -188,39 +216,18 @@
 		<div class="border-b border-gray-700 p-4">
 			<div class="mb-3 flex items-center gap-2">
 				<span class="text-sm font-medium text-gray-300">Knowledge Access</span>
-				<div class="relative">
-					<button
-						type="button"
-						class="flex h-5 w-5 items-center justify-center rounded-full bg-gray-600 text-xs text-gray-300 hover:bg-gray-500 hover:text-white"
-						onmouseenter={() => (showKnowledgeInfo = true)}
-						onmouseleave={() => (showKnowledgeInfo = false)}
-						onfocus={() => (showKnowledgeInfo = true)}
-						onblur={() => (showKnowledgeInfo = false)}
-						aria-label="Knowledge configuration help"
-					>
-						?
-					</button>
-					{#if showKnowledgeInfo}
-						<div
-							class="absolute left-6 top-0 z-10 w-72 rounded-lg bg-gray-900 p-3 text-xs text-gray-300 shadow-xl"
-						>
-							<p class="mb-2 font-medium text-gray-100">Knowledge Access Control (KAC)</p>
-							<p class="mb-2">
-								<strong>Default Level</strong> sets the tier ceiling for all entities. Higher tiers
-								see more restricted facts.
-							</p>
-							<p class="mb-2">
-								<strong>Worldview</strong> defines the scope of the knowledge graph this NPC can
-								access.
-							</p>
-							<p class="border-t border-gray-700 pt-2">
-								<strong>Per-Entity Access:</strong> To grant/deny access to specific entities, edit
-								the NPC's YAML frontmatter directly and add an <code class="rounded bg-gray-800 px-1">entities</code> list
-								under the <code class="rounded bg-gray-800 px-1">knowledge</code> block.
-							</p>
-						</div>
-					{/if}
-				</div>
+				<button
+					bind:this={helpButtonRef}
+					type="button"
+					class="flex h-5 w-5 items-center justify-center rounded-full bg-gray-600 text-xs text-gray-300 hover:bg-gray-500 hover:text-white"
+					onmouseenter={showTooltip}
+					onmouseleave={hideTooltip}
+					onfocus={showTooltip}
+					onblur={hideTooltip}
+					aria-label="Knowledge configuration help"
+				>
+					?
+				</button>
 			</div>
 			<div class="flex flex-wrap gap-4">
 				<div>
@@ -291,3 +298,26 @@
 		</div>
 	{/if}
 </div>
+
+{#if showKnowledgeInfo}
+	<div
+		class="fixed z-50 w-72 rounded-lg bg-gray-900 p-3 text-xs text-gray-300 shadow-xl ring-1 ring-gray-700"
+		style="top: {tooltipPosition.top}px; left: {tooltipPosition.left}px;"
+		data-testid="knowledge-tooltip"
+	>
+		<p class="mb-2 font-medium text-gray-100">Knowledge Access Control (KAC)</p>
+		<p class="mb-2">
+			<strong>Default Level</strong> sets the tier ceiling for all entities. Higher tiers
+			see more restricted facts.
+		</p>
+		<p class="mb-2">
+			<strong>Worldview</strong> defines the scope of the knowledge graph this NPC can
+			access.
+		</p>
+		<p class="border-t border-gray-700 pt-2">
+			<strong>Per-Entity Access:</strong> To grant/deny access to specific entities, edit
+			the NPC's YAML frontmatter directly and add an <code class="rounded bg-gray-800 px-1">entities</code> list
+			under the <code class="rounded bg-gray-800 px-1">knowledge</code> block.
+		</p>
+	</div>
+{/if}

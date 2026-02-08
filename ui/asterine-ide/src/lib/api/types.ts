@@ -79,6 +79,7 @@ export interface ClaimNode {
 	id: string;
 	type: 'claim'; // node kind discriminant
 	text: string;
+	tier: KnowledgeTier;
 	confidence: number;
 	source_chunk: string;
 }
@@ -158,3 +159,20 @@ export interface WSErrorFrame {
 }
 
 export type WSFrame = WSTextFrame | WSDoneFrame | WSErrorFrame;
+
+// Knowledge tier level ordering (higher = more restricted)
+const TIER_LEVELS: Record<KnowledgeTier, number> = {
+	public: 0,
+	private: 1,
+	insider: 2,
+	secret: 3,
+	forbidden: 4
+};
+
+/**
+ * Check if an accessor with the given tier can access a fact with the given tier.
+ * Higher tier levels can access lower or equal tier facts.
+ */
+export function canAccess(accessorTier: KnowledgeTier, factTier: KnowledgeTier): boolean {
+	return TIER_LEVELS[accessorTier] >= TIER_LEVELS[factTier];
+}

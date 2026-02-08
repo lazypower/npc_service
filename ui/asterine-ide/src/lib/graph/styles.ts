@@ -62,6 +62,28 @@ export const nodeStyles: StylesheetStyle[] = [
 		style: {
 			'overlay-opacity': 0.2
 		}
+	},
+	// Inaccessible entity (knowledge filter active, NPC cannot see this entity)
+	{
+		selector: 'node[type="entity"][accessible="false"]',
+		style: {
+			'background-color': '#4b5563', // gray-600
+			color: '#f9fafb', // gray-50
+			'text-outline-color': '#1f2937',
+			'text-outline-width': 1,
+			opacity: 0.7
+		}
+	},
+	// Inaccessible claim (knowledge filter active, NPC cannot see this claim)
+	{
+		selector: 'node[type="claim"][accessible="false"]',
+		style: {
+			'background-color': '#374151', // gray-700
+			color: '#f9fafb', // gray-50
+			'text-outline-color': '#1f2937',
+			'text-outline-width': 1,
+			opacity: 0.7
+		}
 	}
 ];
 

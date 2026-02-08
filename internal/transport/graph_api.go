@@ -36,6 +36,7 @@ type ClaimResponse struct {
 	ID          string  `json:"id"`
 	Type        string  `json:"type"` // always "claim" (node kind discriminant)
 	Text        string  `json:"text"`
+	Tier        string  `json:"tier"`
 	Confidence  float64 `json:"confidence"`
 	SourceChunk string  `json:"source_chunk"`
 }
@@ -124,8 +125,9 @@ func (h *GraphAPIHandler) listClaims(w http.ResponseWriter, r *http.Request) {
 				ID:          f.GraphClaimID,
 				Type:        "claim",
 				Text:        f.Text,
+				Tier:        f.Tier,
 				Confidence:  1.0, // Facts from entities are canonical
-				SourceChunk: "entity:" + e.ID,
+				SourceChunk: e.GraphEntityID,
 			})
 		}
 	}
