@@ -26,8 +26,8 @@ export const filteredNpcList = derived([npcList, searchQuery], ([$npcList, $sear
 	return $npcList.filter(
 		(npc) =>
 			npc.id.toLowerCase().includes(query) ||
-			npc.name.toLowerCase().includes(query) ||
-			npc.tags.some((tag) => tag.toLowerCase().includes(query))
+			npc.name?.toLowerCase().includes(query) ||
+			npc.tags?.some((tag) => tag.toLowerCase().includes(query))
 	);
 });
 

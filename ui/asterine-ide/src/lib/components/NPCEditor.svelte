@@ -99,7 +99,7 @@
 						class="mt-1 block w-32 rounded bg-gray-700 px-2 py-1 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
 					/>
 				</div>
-				{#if $selectedNpc.tags.length > 0}
+				{#if $selectedNpc.tags?.length > 0}
 					<div>
 						<span class="text-xs text-gray-400">Tags</span>
 						<div class="mt-1 flex flex-wrap gap-1">

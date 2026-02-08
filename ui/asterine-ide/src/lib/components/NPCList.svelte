@@ -55,7 +55,7 @@
 							<span>{npc.voice}</span>
 						{/if}
 					</div>
-					{#if npc.tags.length > 0}
+					{#if npc.tags?.length > 0}
 						<div class="mt-1.5 flex flex-wrap gap-1">
 							{#each npc.tags.slice(0, 3) as tag}
 								<span class="rounded bg-indigo-900/50 px-1.5 py-0.5 text-xs text-indigo-300">
