@@ -9,8 +9,9 @@
 		loadNpcList
 	} from '$lib/stores/npcs';
 	import { onMount } from 'svelte';
+	import CreateNPCModal from './CreateNPCModal.svelte';
 
-	let showCreateModal = false;
+	let showCreateModal = $state(false);
 
 	onMount(() => {
 		loadNpcList();
@@ -85,3 +86,5 @@
 		</button>
 	</div>
 </div>
+
+<CreateNPCModal open={showCreateModal} onclose={() => (showCreateModal = false)} />

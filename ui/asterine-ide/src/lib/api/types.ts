@@ -28,7 +28,7 @@ export interface NPCCreateRequest {
 	voice?: string;
 	tags?: string[];
 	body: string;
-	knowledge?: Record<string, unknown>;
+	knowledge?: KnowledgeConfig;
 }
 
 export interface NPCUpdateRequest {
@@ -36,7 +36,33 @@ export interface NPCUpdateRequest {
 	voice?: string;
 	tags?: string[];
 	body?: string;
-	knowledge?: Record<string, unknown>;
+	knowledge?: KnowledgeConfig;
+}
+
+// Knowledge Access Control (KAC v1.1)
+
+export type KnowledgeTier = 'public' | 'private' | 'insider' | 'secret' | 'forbidden';
+export type Worldview = 'modern' | 'ancient' | 'timeless' | 'local' | 'blind';
+
+export interface KnowledgeConfig {
+	default_level?: KnowledgeTier;
+	worldview?: Worldview;
+	entities?: EntityAccess[];
+	rules?: KnowledgeRule[];
+}
+
+export interface EntityAccess {
+	entity_id: string;
+	level: KnowledgeTier;
+	allowed_facts?: string[];
+	deny?: string[];
+}
+
+export interface KnowledgeRule {
+	match_world?: string[];
+	match_tags?: string[];
+	allow?: string[];
+	deny?: string[];
 }
 
 // Graph types - canonical shapes with discriminant "type" field

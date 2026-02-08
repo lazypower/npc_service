@@ -1,43 +1,113 @@
 <script lang="ts">
 	import { selectedNpc, selectedNpcLoading, selectedNpcError, saveNpc } from '$lib/stores/npcs';
 	import { startSession } from '$lib/stores/session';
+	import type { KnowledgeTier, Worldview, KnowledgeConfig } from '$lib/api/types';
 
-	let editedBody = '';
-	let editedName = '';
-	let editedVoice = '';
-	let isDirty = false;
-	let saveError: string | null = null;
+	// Tier options with descriptions
+	const TIER_OPTIONS: { value: KnowledgeTier; label: string; desc: string }[] = [
+		{ value: 'public', label: 'Public', desc: 'Common knowledge anyone would know' },
+		{ value: 'private', label: 'Private', desc: 'Less known, personal information' },
+		{ value: 'insider', label: 'Insider', desc: 'Faction or group secrets' },
+		{ value: 'secret', label: 'Secret', desc: 'Deep secrets, closely guarded' },
+		{ value: 'forbidden', label: 'Forbidden', desc: 'Knows nothing unless explicitly listed' }
+	];
+
+	// Worldview options with descriptions
+	const WORLDVIEW_OPTIONS: { value: Worldview; label: string; desc: string }[] = [
+		{ value: 'modern', label: 'Modern', desc: 'Sees the full knowledge graph (default)' },
+		{ value: 'ancient', label: 'Ancient', desc: 'Historical/pre-modern facts only' },
+		{ value: 'timeless', label: 'Timeless', desc: 'Structural, non-event facts' },
+		{ value: 'local', label: 'Local', desc: "Facts tied to NPC's region" },
+		{ value: 'blind', label: 'Blind', desc: 'No graph facts unless entities explicitly listed' }
+	];
+
+	let editedBody = $state('');
+	let editedName = $state('');
+	let editedVoice = $state('');
+	let editedDefaultLevel = $state<KnowledgeTier>('public');
+	let editedWorldview = $state<Worldview>('modern');
+	let isDirty = $state(false);
+	let saveError = $state<string | null>(null);
+	let showKnowledgeInfo = $state(false);
 
 	// Track the NPC we're editing to detect changes
-	let currentNpcId: string | null = null;
+	let currentNpcId = $state<string | null>(null);
 
-	$: if ($selectedNpc && $selectedNpc.id !== currentNpcId) {
-		// New NPC selected - reset editor state
-		currentNpcId = $selectedNpc.id;
-		editedBody = $selectedNpc.body;
-		editedName = $selectedNpc.name;
-		editedVoice = $selectedNpc.voice;
-		isDirty = false;
-		saveError = null;
+	// Original values for dirty checking
+	let originalBody = '';
+	let originalName = '';
+	let originalVoice = '';
+	let originalDefaultLevel: KnowledgeTier = 'public';
+	let originalWorldview: Worldview = 'modern';
+
+	// Extract knowledge config from frontmatter
+	function getKnowledgeConfig(frontmatter: Record<string, unknown>): KnowledgeConfig {
+		const knowledge = frontmatter?.knowledge as KnowledgeConfig | undefined;
+		return knowledge || {};
 	}
 
-	$: if ($selectedNpc) {
-		isDirty =
-			editedBody !== $selectedNpc.body ||
-			editedName !== $selectedNpc.name ||
-			editedVoice !== $selectedNpc.voice;
-	}
+	$effect(() => {
+		if ($selectedNpc && $selectedNpc.id !== currentNpcId) {
+			// New NPC selected - reset editor state
+			currentNpcId = $selectedNpc.id;
+			const knowledge = getKnowledgeConfig($selectedNpc.frontmatter);
+
+			editedBody = $selectedNpc.body;
+			editedName = $selectedNpc.name;
+			editedVoice = $selectedNpc.voice;
+			editedDefaultLevel = knowledge.default_level || 'public';
+			editedWorldview = knowledge.worldview || 'modern';
+
+			// Store originals for dirty checking
+			originalBody = $selectedNpc.body;
+			originalName = $selectedNpc.name;
+			originalVoice = $selectedNpc.voice;
+			originalDefaultLevel = knowledge.default_level || 'public';
+			originalWorldview = knowledge.worldview || 'modern';
+
+			isDirty = false;
+			saveError = null;
+		}
+	});
+
+	$effect(() => {
+		if ($selectedNpc) {
+			isDirty =
+				editedBody !== originalBody ||
+				editedName !== originalName ||
+				editedVoice !== originalVoice ||
+				editedDefaultLevel !== originalDefaultLevel ||
+				editedWorldview !== originalWorldview;
+		}
+	});
 
 	async function handleSave() {
 		if (!$selectedNpc || !isDirty) return;
 
 		saveError = null;
 		try {
+			// Build knowledge config, preserving existing entities/rules
+			const existingKnowledge = getKnowledgeConfig($selectedNpc.frontmatter);
+			const knowledge: KnowledgeConfig = {
+				...existingKnowledge,
+				default_level: editedDefaultLevel,
+				worldview: editedWorldview
+			};
+
 			await saveNpc($selectedNpc.id, {
 				name: editedName,
 				voice: editedVoice,
-				body: editedBody
+				body: editedBody,
+				knowledge
 			});
+
+			// Update originals after successful save
+			originalBody = editedBody;
+			originalName = editedName;
+			originalVoice = editedVoice;
+			originalDefaultLevel = editedDefaultLevel;
+			originalWorldview = editedWorldview;
+
 			isDirty = false;
 		} catch (err) {
 			saveError = err instanceof Error ? err.message : 'Failed to save';
@@ -46,9 +116,11 @@
 
 	function handleReset() {
 		if (!$selectedNpc) return;
-		editedBody = $selectedNpc.body;
-		editedName = $selectedNpc.name;
-		editedVoice = $selectedNpc.voice;
+		editedBody = originalBody;
+		editedName = originalName;
+		editedVoice = originalVoice;
+		editedDefaultLevel = originalDefaultLevel;
+		editedWorldview = originalWorldview;
 		isDirty = false;
 		saveError = null;
 	}
@@ -88,7 +160,7 @@
 					Chat
 				</button>
 			</div>
-			<div class="mt-3 flex gap-4">
+			<div class="mt-3 flex flex-wrap gap-4">
 				<div>
 					<label for="voice-input" class="text-xs text-gray-400">Voice</label>
 					<input
@@ -112,9 +184,77 @@
 			</div>
 		</div>
 
+		<!-- Knowledge Configuration -->
+		<div class="border-b border-gray-700 p-4">
+			<div class="mb-3 flex items-center gap-2">
+				<span class="text-sm font-medium text-gray-300">Knowledge Access</span>
+				<div class="relative">
+					<button
+						type="button"
+						class="flex h-5 w-5 items-center justify-center rounded-full bg-gray-600 text-xs text-gray-300 hover:bg-gray-500 hover:text-white"
+						onmouseenter={() => (showKnowledgeInfo = true)}
+						onmouseleave={() => (showKnowledgeInfo = false)}
+						onfocus={() => (showKnowledgeInfo = true)}
+						onblur={() => (showKnowledgeInfo = false)}
+						aria-label="Knowledge configuration help"
+					>
+						?
+					</button>
+					{#if showKnowledgeInfo}
+						<div
+							class="absolute left-6 top-0 z-10 w-72 rounded-lg bg-gray-900 p-3 text-xs text-gray-300 shadow-xl"
+						>
+							<p class="mb-2 font-medium text-gray-100">Knowledge Access Control (KAC)</p>
+							<p class="mb-2">
+								<strong>Default Level</strong> sets the tier ceiling for all entities. Higher tiers
+								see more restricted facts.
+							</p>
+							<p class="mb-2">
+								<strong>Worldview</strong> defines the scope of the knowledge graph this NPC can
+								access.
+							</p>
+							<p class="border-t border-gray-700 pt-2">
+								<strong>Per-Entity Access:</strong> To grant/deny access to specific entities, edit
+								the NPC's YAML frontmatter directly and add an <code class="rounded bg-gray-800 px-1">entities</code> list
+								under the <code class="rounded bg-gray-800 px-1">knowledge</code> block.
+							</p>
+						</div>
+					{/if}
+				</div>
+			</div>
+			<div class="flex flex-wrap gap-4">
+				<div>
+					<label for="default-level" class="text-xs text-gray-400">Default Level</label>
+					<select
+						id="default-level"
+						bind:value={editedDefaultLevel}
+						class="mt-1 block w-36 rounded bg-gray-700 px-2 py-1.5 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+					>
+						{#each TIER_OPTIONS as opt}
+							<option value={opt.value} title={opt.desc}>{opt.label}</option>
+						{/each}
+					</select>
+				</div>
+				<div>
+					<label for="worldview" class="text-xs text-gray-400">Worldview</label>
+					<select
+						id="worldview"
+						bind:value={editedWorldview}
+						class="mt-1 block w-36 rounded bg-gray-700 px-2 py-1.5 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+					>
+						{#each WORLDVIEW_OPTIONS as opt}
+							<option value={opt.value} title={opt.desc}>{opt.label}</option>
+						{/each}
+					</select>
+				</div>
+			</div>
+		</div>
+
 		<!-- Persona Editor -->
 		<div class="flex-1 overflow-hidden p-4">
-			<label for="persona-textarea" class="mb-2 block text-sm font-medium text-gray-300">Persona</label>
+			<label for="persona-textarea" class="mb-2 block text-sm font-medium text-gray-300"
+				>Persona</label
+			>
 			<textarea
 				id="persona-textarea"
 				bind:value={editedBody}
