@@ -5,16 +5,22 @@
 default:
     @just --list
 
+# Version ldflags
+VERSION_PKG := "npc_service/internal/version"
+GIT_COMMIT := `git rev-parse --short HEAD 2>/dev/null || echo "unknown"`
+BUILD_TIME := `date -u +%Y-%m-%dT%H:%M:%SZ`
+LDFLAGS := "-X " + VERSION_PKG + ".GitCommit=" + GIT_COMMIT + " -X " + VERSION_PKG + ".BuildTime=" + BUILD_TIME
+
 # Build the server binary
 build:
     @echo "Building asterine-router..."
-    devbox run go build -o asterine-router cmd/asterine-router/main.go
-    devbox run go build -o lorectl cmd/lorectl/main.go
+    devbox run go build -ldflags '{{LDFLAGS}}' -o asterine-router cmd/asterine-router/main.go
+    devbox run go build -ldflags '{{LDFLAGS}}' -o lorectl cmd/lorectl/main.go
 
 # Build using native Go (no devbox)
 build-native:
     @echo "Building asterine-router with native Go..."
-    go build -o asterine-router cmd/asterine-router/main.go
+    go build -ldflags '{{LDFLAGS}}' -o asterine-router cmd/asterine-router/main.go
 
 # Build all internal packages (verification)
 build-all:
@@ -223,7 +229,7 @@ install-tools:
 # Build lorectl
 lorectl-build:
     @echo "Building lorectl..."
-    devbox run go build -ldflags="-X main.version=$(git rev-parse --short HEAD)" -o lorectl cmd/lorectl/main.go
+    devbox run go build -ldflags '{{LDFLAGS}}' -o lorectl cmd/lorectl/main.go
 
 # Run lorectl tests
 lorectl-test:

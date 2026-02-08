@@ -1,5 +1,5 @@
-# Binaries
-asterine-router
+# Binaries (at repo root only)
+/asterine-router
 /lorectl
 *.exe
 *.dll

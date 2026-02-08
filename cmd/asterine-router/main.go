@@ -3,10 +3,12 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"npc_service/internal/transport"
 	"npc_service/internal/tts"
 	"npc_service/internal/vectorstore"
+	"npc_service/internal/version"
 	asterineide "npc_service/ui/asterine-ide"
 )
 
@@ -72,7 +75,21 @@ func cors(next http.Handler) http.Handler {
 }
 
 func main() {
-	log.Println("Starting Asterine Router...")
+	// Parse flags
+	showVersion := flag.Bool("version", false, "Print version information and exit")
+	flag.BoolVar(showVersion, "v", false, "Print version information and exit (shorthand)")
+	flag.Parse()
+
+	// Handle --version flag
+	if *showVersion {
+		info := version.GetRouterInfo()
+		fmt.Println(info.String())
+		os.Exit(0)
+	}
+
+	// Print startup banner with version
+	info := version.GetRouterInfo()
+	log.Printf("Starting %s", info.Short())
 
 	// Load configuration
 	cfg, err := config.LoadDefault()

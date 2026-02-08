@@ -30,6 +30,7 @@ import (
 	"npc_service/internal/lorectl/retry"
 	"npc_service/internal/lorectl/ryr"
 	"npc_service/internal/lorectl/workspace"
+	"npc_service/internal/version"
 )
 
 var (
@@ -58,7 +59,6 @@ var (
 	exportOutputDir        string
 	exportWorld            string
 	exportEmbeddingIndex   bool
-	version         = "dev"
 	exitFunc             = os.Exit
 	resolveTargets       = paths.ResolveTargets
 	logProgress          = paths.LogProgress
@@ -85,7 +85,12 @@ var rootCmd = &cobra.Command{
 	Use:     "lorectl",
 	Short:   "Lore Compiler - Extract structured data from worldbuilding text",
 	Long:    `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
-	Version: version,
+}
+
+func init() {
+	// Set version - use VersionOnly to avoid "lorectl lorectl" since cobra prefixes with command name
+	info := version.GetLorectlInfo()
+	rootCmd.Version = info.VersionOnly()
 }
 
 var chunkCmd = &cobra.Command{
