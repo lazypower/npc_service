@@ -2,6 +2,28 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Devbox Sandboxes
+
+This repo has two separate devbox environments with different toolchains:
+
+| Directory | Toolchain | Commands |
+|-----------|-----------|----------|
+| `.` (root) | Go | `devbox run go ...`, `just` recipes |
+| `ui/asterine-ide` | Node.js | `npm run ...`, `npx ...` |
+
+**Important:** Always run commands from the correct directory. Running `devbox run go` from `ui/asterine-ide` will fail (npm-only sandbox). Running `npm` from root will fail (Go-only sandbox).
+
+```bash
+# Go commands - run from project root
+cd /path/to/npc_service
+devbox run go test ./...
+
+# Node.js commands - run from ui directory
+cd /path/to/npc_service/ui/asterine-ide
+npm run dev
+npx svelte-check
+```
+
 ## Build & Test Commands
 
 All Go commands require devbox. Use `devbox run` prefix or `just` recipes.
