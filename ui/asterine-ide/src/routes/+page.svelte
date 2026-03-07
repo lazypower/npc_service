@@ -3,6 +3,9 @@
 	import { selectedNpc } from '$lib/stores/npcs';
 	import { currentNpcId } from '$lib/stores/session';
 
+	// Build-time injected version
+	const appVersion = __APP_VERSION__;
+
 	// Track which view to show in the left pane
 	let leftView: 'list' | 'editor' = 'list';
 
@@ -18,7 +21,10 @@
 <div class="flex h-screen flex-col bg-gray-900">
 	<!-- Header -->
 	<header class="flex items-center justify-between border-b border-gray-700 px-4 py-2">
-		<h1 class="text-lg font-semibold text-gray-100">Asterine Graph Explorer</h1>
+		<div class="flex items-baseline gap-2">
+			<h1 class="text-lg font-semibold text-gray-100">Asterine Graph Explorer</h1>
+			<span class="text-xs text-gray-500">v{appVersion}</span>
+		</div>
 		<div class="text-sm text-gray-400">
 			{#if $selectedNpc}
 				Editing: {$selectedNpc.name || $selectedNpc.id}
