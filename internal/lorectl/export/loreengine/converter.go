@@ -226,10 +226,16 @@ func (c *Converter) buildFacts(entitySlug string, claimRefs []string, kg *phase5
 
 		factID := fmt.Sprintf("%s-%03d", entitySlug, i+1)
 
+		// Phase 10.3: Use claim tier with public fallback
+		tier := claim.Tier
+		if tier == "" {
+			tier = "public"
+		}
+
 		fact := CanonicalFact{
 			ID:           factID,
 			Text:         claim.ClaimText,
-			Tier:         "public", // Default tier; TODO: extract from source markers
+			Tier:         tier,
 			GraphClaimID: claimID,
 		}
 

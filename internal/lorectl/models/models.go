@@ -16,8 +16,9 @@ type Chunk struct {
 // ChunkMetadata represents Phase 0 output (<chunk_id>.json)
 // Spec reference: Section 13.1, 14.1
 // Phase 10.1: Extended with dual-pass metadata fields
+// Phase 10.3: Extended with document-level frontmatter fields
 type ChunkMetadata struct {
-	SchemaVersion         string `json:"schema_version"` // MUST be "0.4.2"
+	SchemaVersion         string `json:"schema_version"` // MUST be "0.5.0"
 	ChunkID               string `json:"chunk_id"`
 	EligibleForExtraction bool   `json:"eligible_for_extraction"`
 	Reason                string `json:"reason"`
@@ -37,6 +38,17 @@ type ChunkMetadata struct {
 	HeadingPath     []string `json:"heading_path,omitempty"`      // Heading hierarchy
 	TopLevelTitle   string   `json:"top_level_title,omitempty"`   // First H1/title
 	FirstProperNoun string   `json:"first_proper_noun,omitempty"` // From first sentence
+
+	// Phase 10.3: Document-level metadata (from frontmatter, all optional)
+	DocumentID       string   `json:"document_id,omitempty"`
+	DocumentType     string   `json:"document_type,omitempty"`
+	DocumentTitle    string   `json:"document_title,omitempty"`
+	DocumentTier     string   `json:"document_tier,omitempty"`
+	DocumentWorld    string   `json:"document_world,omitempty"`
+	DocumentTimeline string   `json:"document_timeline,omitempty"`
+	DocumentAliases  []string `json:"document_aliases,omitempty"`
+	DocumentTags     []string `json:"document_tags,omitempty"`
+	DocumentSource   string   `json:"document_source,omitempty"`
 }
 
 // ClaimsArray represents Phase 1 output (<chunk_id>_claims.json)
@@ -59,6 +71,11 @@ type Claim struct {
 
 	// Phase 10.2: Context window for human interpretability
 	ContextWindow string `json:"context_window,omitempty"` // Deterministic context from raw_text
+
+	// Phase 10.3: Inherited from document frontmatter
+	Tier     string `json:"tier,omitempty"`
+	World    string `json:"world,omitempty"`
+	Timeline string `json:"timeline,omitempty"`
 
 	// v2.2: Canonical text for identity-stable ID generation
 	CanonicalClaimText   string `json:"canonical_claim_text,omitempty"`
@@ -217,6 +234,6 @@ type FailedRelationsQueue struct {
 
 // Constants
 const (
-	SchemaVersion    = "0.4.2" // Phase 10.2: Context windows
+	SchemaVersion    = "0.5.0" // Phase 10.3: Document frontmatter & tier propagation
 	DefaultChunkSize = 3500    // tokens
 )

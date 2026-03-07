@@ -27,7 +27,7 @@ var (
 // Component versions - update these when releasing
 const (
 	RouterVersion  = "0.1.0"
-	LorectlVersion = "0.1.0"
+	LorectlVersion = "0.2.0" // 0.2.0: Document frontmatter & knowledge tier propagation
 	IDEVersion     = "0.1.0"
 )
 

@@ -5,11 +5,27 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"gopkg.in/yaml.v3"
 )
+
+// DocumentFrontmatter holds lore document metadata from YAML frontmatter
+type DocumentFrontmatter struct {
+	ID       string   `yaml:"id"`
+	Type     string   `yaml:"type"`
+	Title    string   `yaml:"title"`
+	Tier     string   `yaml:"tier"`
+	World    string   `yaml:"world"`
+	Timeline string   `yaml:"timeline"`
+	Aliases  []string `yaml:"aliases"`
+	Tags     []string `yaml:"tags"`
+	Source   string   `yaml:"source"`
+}
 
 // RawMetadata holds metadata extracted from unsanitized document
 type RawMetadata struct {
@@ -19,6 +35,7 @@ type RawMetadata struct {
 	HeadingPath     []string
 	TopLevelTitle   string
 	FirstProperNoun string
+	Frontmatter     *DocumentFrontmatter // nil if not present
 }
 
 // ExtractRawMetadata performs Pass A: raw metadata extraction
@@ -37,6 +54,9 @@ func ExtractRawMetadata(filePath string) (*RawMetadata, error) {
 	hash := sha256.Sum256(content)
 	rawHash := hex.EncodeToString(hash[:])
 
+	// Extract frontmatter (may be nil if not present)
+	frontmatter := ExtractFrontmatter(rawText)
+
 	// Extract heading hierarchy
 	headingPath := extractHeadingPath(rawText)
 
@@ -53,7 +73,57 @@ func ExtractRawMetadata(filePath string) (*RawMetadata, error) {
 		HeadingPath:     headingPath,
 		TopLevelTitle:   topLevelTitle,
 		FirstProperNoun: firstProperNoun,
+		Frontmatter:     frontmatter,
 	}, nil
+}
+
+// ExtractFrontmatter parses YAML frontmatter from lore document.
+// Returns nil if no frontmatter found or if parsing fails (backwards-compatible).
+func ExtractFrontmatter(content string) *DocumentFrontmatter {
+	// Check for frontmatter delimiter
+	if !strings.HasPrefix(content, "---") {
+		return nil
+	}
+
+	// Find the closing delimiter
+	rest := content[3:] // Skip opening "---"
+	endIdx := strings.Index(rest, "\n---")
+	if endIdx == -1 {
+		return nil
+	}
+
+	// Extract YAML content (skip the leading newline after ---)
+	yamlContent := rest[:endIdx]
+	yamlContent = strings.TrimPrefix(yamlContent, "\n")
+
+	// Parse YAML
+	var fm DocumentFrontmatter
+	if err := yaml.Unmarshal([]byte(yamlContent), &fm); err != nil {
+		log.Printf("WARNING: Failed to parse frontmatter YAML: %v", err)
+		return nil
+	}
+
+	// Normalize tier
+	fm.Tier = NormalizeTier(fm.Tier)
+
+	return &fm
+}
+
+// NormalizeTier normalizes tier values to canonical lowercase form.
+// Invalid or empty tiers default to "public".
+func NormalizeTier(tier string) string {
+	normalized := strings.ToLower(strings.TrimSpace(tier))
+	switch normalized {
+	case "public", "private", "insider", "secret", "forbidden":
+		return normalized
+	case "rumors":
+		return "private" // Legacy alias
+	default:
+		if tier != "" {
+			log.Printf("WARNING: Invalid tier %q, defaulting to public", tier)
+		}
+		return "public"
+	}
 }
 
 // extractHeadingPath extracts markdown heading hierarchy

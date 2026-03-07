@@ -89,6 +89,7 @@ func RunPhase0(ctx context.Context, client LLMClient, chunk models.Chunk) (*mode
 
 // RunPhase0WithMetadata executes Phase 0 with raw metadata binding
 // Phase 10.1: NEW function for dual-pass integration
+// Phase 10.3: Extended with frontmatter binding
 func RunPhase0WithMetadata(ctx context.Context, client LLMClient, chunk models.Chunk, rawMeta *metadata.RawMetadata) (*models.ChunkMetadata, error) {
 	// Existing Phase 0 logic (unchanged)
 	prompt := fmt.Sprintf(Phase0Prompt, phase1.SanitizeText(chunk.Content))
@@ -111,6 +112,20 @@ func RunPhase0WithMetadata(ctx context.Context, client LLMClient, chunk models.C
 	meta.FirstProperNoun = rawMeta.FirstProperNoun
 	meta.RawText = rawMeta.RawText
 	meta.SanitizedText = chunk.Content
+
+	// Phase 10.3: Bind frontmatter when present
+	if rawMeta.Frontmatter != nil {
+		fm := rawMeta.Frontmatter
+		meta.DocumentID = fm.ID
+		meta.DocumentType = fm.Type
+		meta.DocumentTitle = fm.Title
+		meta.DocumentTier = fm.Tier // Already normalized by ExtractFrontmatter
+		meta.DocumentWorld = fm.World
+		meta.DocumentTimeline = fm.Timeline // May be empty, that's ok
+		meta.DocumentAliases = fm.Aliases
+		meta.DocumentTags = fm.Tags
+		meta.DocumentSource = fm.Source
+	}
 
 	if err := ValidatePhase0Output(meta); err != nil {
 		return nil, OutputError{Err: fmt.Errorf("validate output: %w", err)}
