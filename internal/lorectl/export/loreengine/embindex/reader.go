@@ -10,9 +10,9 @@ import (
 
 // IndexReader reads embedding entries from a binary index file.
 type IndexReader struct {
-	data    []byte                 // File contents (memory-mapped would be better for large files)
-	header  IndexHeader            // Parsed header
-	entries map[string][]float32   // factID → embedding
+	data    []byte               // File contents (memory-mapped would be better for large files)
+	header  IndexHeader          // Parsed header
+	entries map[string][]float32 // factID → embedding
 }
 
 // OpenIndex opens and reads an embedding index file.

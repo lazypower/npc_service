@@ -159,38 +159,38 @@ var garbageWords = map[string]bool{
 // garbagePrefixes catch possessive fragments and clause remnants
 // Include both hyphenated and space variants since canonical names may use either
 var garbagePrefixes = []string{
-	"their-", "their ",   // possessive fragments
-	"his-", "his ",       // possessive fragments
-	"her-", "her ",       // possessive fragments
-	"its-", "its ",       // possessive fragments
-	"my-", "my ",         // possessive fragments
-	"our-", "our ",       // possessive fragments
-	"your-", "your ",     // possessive fragments
-	"of-", "of ",         // clause remnants (of-ore, of-the)
+	"their-", "their ", // possessive fragments
+	"his-", "his ", // possessive fragments
+	"her-", "her ", // possessive fragments
+	"its-", "its ", // possessive fragments
+	"my-", "my ", // possessive fragments
+	"our-", "our ", // possessive fragments
+	"your-", "your ", // possessive fragments
+	"of-", "of ", // clause remnants (of-ore, of-the)
 	"through-", "through ", // clause remnants
-	"known-as-",          // clause remnants (colloquially-known-as-the-iron-mongers)
-	"called-",            // clause remnants
-	"named-",             // clause remnants
-	"catalogued-",        // clause remnants (firmly-catalogued-as-the-beshat)
-	"a-",                 // article remnants
-	"the-",               // article remnants
-	"an-",                // article remnants
+	"known-as-",   // clause remnants (colloquially-known-as-the-iron-mongers)
+	"called-",     // clause remnants
+	"named-",      // clause remnants
+	"catalogued-", // clause remnants (firmly-catalogued-as-the-beshat)
+	"a-",          // article remnants
+	"the-",        // article remnants
+	"an-",         // article remnants
 }
 
 // garbageSuffixes catch vague adjectives and clause remnants
 var garbageSuffixes = []string{
-	"-ish",        // vague adjectives (rare-ish)
-	"-like",       // vague adjectives
-	"-ness",       // abstract noun suffixes often junk
-	"-by-design",  // clause remnants (neutral-by-design)
-	"-by-nature",  // clause remnants
-	"-in-nature",  // clause remnants
+	"-ish",       // vague adjectives (rare-ish)
+	"-like",      // vague adjectives
+	"-ness",      // abstract noun suffixes often junk
+	"-by-design", // clause remnants (neutral-by-design)
+	"-by-nature", // clause remnants
+	"-in-nature", // clause remnants
 }
 
 // garbageContains catch clause remnants in the middle
 var garbageContains = []string{
-	"-known-as-",     // clause remnants
-	"-catalogued-as-", // clause remnants
+	"-known-as-",       // clause remnants
+	"-catalogued-as-",  // clause remnants
 	"-referred-to-as-", // clause remnants
 }
 

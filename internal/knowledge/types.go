@@ -11,17 +11,17 @@ package knowledge
 // Entity represents a loreengine entity loaded from YAML.
 // This mirrors the loreengine export format but is optimized for runtime use.
 type Entity struct {
-	ID              string         `yaml:"id"`
-	Name            string         `yaml:"name"`
-	World           string         `yaml:"world"`
-	Domain          string         `yaml:"domain"`
-	Category        string         `yaml:"category"`
-	Summary         EntitySummary  `yaml:"summary"`
-	CanonicalFacts  []Fact         `yaml:"canonical_facts"`
+	ID              string          `yaml:"id"`
+	Name            string          `yaml:"name"`
+	World           string          `yaml:"world"`
+	Domain          string          `yaml:"domain"`
+	Category        string          `yaml:"category"`
+	Summary         EntitySummary   `yaml:"summary"`
+	CanonicalFacts  []Fact          `yaml:"canonical_facts"`
 	Relations       EntityRelations `yaml:"relations,omitempty"`
-	GraphEntityID   string         `yaml:"_graph_entity_id"`
-	SourceDocuments []string       `yaml:"_source_documents,omitempty"`
-	Tags            []string       `yaml:"tags,omitempty"`
+	GraphEntityID   string          `yaml:"_graph_entity_id"`
+	SourceDocuments []string        `yaml:"_source_documents,omitempty"`
+	Tags            []string        `yaml:"tags,omitempty"`
 }
 
 // EntitySummary provides quick descriptions.
@@ -168,7 +168,7 @@ func NormalizeWorldview(wv Worldview) Worldview {
 // SelectedFact represents a fact selected for injection with metadata.
 type SelectedFact struct {
 	Fact
-	EntityName string // Display name of parent entity
+	EntityName string  // Display name of parent entity
 	Score      float64 // Relevance score (for future semantic search)
 }
 

@@ -89,8 +89,8 @@ type GraphStats struct {
 	TotalRelations      int `json:"total_relations"`
 	TotalConflicts      int `json:"total_conflicts"`
 	DuplicatesMerged    int `json:"duplicates_merged"`
-	OrphanClaims        int `json:"orphan_claims"`         // Claims with no relations
-	ConnectedComponents int `json:"connected_components"`  // Number of disconnected subgraphs
+	OrphanClaims        int `json:"orphan_claims"`        // Claims with no relations
+	ConnectedComponents int `json:"connected_components"` // Number of disconnected subgraphs
 }
 
 // AssemblyConfig configures graph assembly behavior.

@@ -52,13 +52,13 @@ var (
 	relationRetryFlag   int
 	fallbackModelFlag   string
 	// Phase 10.2: Context window flags
-	contextEnabledFlag   bool
-	contextPreFlag       int
-	contextPostFlag      int
+	contextEnabledFlag bool
+	contextPreFlag     int
+	contextPostFlag    int
 	// Phase 6: Export flags
-	exportOutputDir        string
-	exportWorld            string
-	exportEmbeddingIndex   bool
+	exportOutputDir      string
+	exportWorld          string
+	exportEmbeddingIndex bool
 	exitFunc             = os.Exit
 	resolveTargets       = paths.ResolveTargets
 	logProgress          = paths.LogProgress
@@ -82,9 +82,9 @@ func main() {
 }
 
 var rootCmd = &cobra.Command{
-	Use:     "lorectl",
-	Short:   "Lore Compiler - Extract structured data from worldbuilding text",
-	Long:    `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
+	Use:   "lorectl",
+	Short: "Lore Compiler - Extract structured data from worldbuilding text",
+	Long:  `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
 }
 
 func init() {

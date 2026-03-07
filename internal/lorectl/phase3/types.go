@@ -78,12 +78,12 @@ type EntitiesOutput struct {
 
 // Config holds Phase 3 configuration options
 type Config struct {
-	EntityTypes     []EntityType // Allowed entity types
-	DefaultType     EntityType   // Fallback type when uncertain
-	BatchSize       int          // Entities per LLM call
-	MaxContextLen   int          // Max chars per context snippet
-	MaxSnippets     int          // Max context snippets per entity
-	SkipClassify    bool         // Skip LLM classification (mark all as concept)
+	EntityTypes   []EntityType // Allowed entity types
+	DefaultType   EntityType   // Fallback type when uncertain
+	BatchSize     int          // Entities per LLM call
+	MaxContextLen int          // Max chars per context snippet
+	MaxSnippets   int          // Max context snippets per entity
+	SkipClassify  bool         // Skip LLM classification (mark all as concept)
 }
 
 // DefaultConfig returns sensible defaults for Phase 3

@@ -19,9 +19,9 @@ type NPCAPIHandler struct {
 
 // Response envelope for API responses
 type apiResponse struct {
-	Data  any            `json:"data,omitempty"`
-	Error *apiError      `json:"error,omitempty"`
-	Meta  *apiMeta       `json:"meta,omitempty"`
+	Data  any       `json:"data,omitempty"`
+	Error *apiError `json:"error,omitempty"`
+	Meta  *apiMeta  `json:"meta,omitempty"`
 }
 
 type apiError struct {

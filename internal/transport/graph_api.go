@@ -25,8 +25,8 @@ func NewGraphAPIHandler(store *knowledge.Store) *GraphAPIHandler {
 // EntityResponse represents an entity node in the graph.
 type EntityResponse struct {
 	ID            string `json:"id"`
-	Type          string `json:"type"`          // always "entity" (node kind discriminant)
-	EntityType    string `json:"entity_type"`   // domain category (group, faction, place, etc.)
+	Type          string `json:"type"`        // always "entity" (node kind discriminant)
+	EntityType    string `json:"entity_type"` // domain category (group, faction, place, etc.)
 	CanonicalName string `json:"canonical_name"`
 	Description   string `json:"description"`
 }

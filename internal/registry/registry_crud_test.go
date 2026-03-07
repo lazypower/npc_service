@@ -262,18 +262,18 @@ func TestValidatePersonaID(t *testing.T) {
 		{"valid_id", false},
 		{"valid-id", false},
 		{"ValidID123", false},
-		{"", true},                   // empty
-		{"path/traversal", true},     // contains /
-		{"path\\traversal", true},    // contains \
-		{"file:name", true},          // contains :
-		{".", true},                  // reserved
-		{"..", true},                 // reserved
-		{"file<name", true},          // contains <
-		{"file>name", true},          // contains >
-		{"file|name", true},          // contains |
-		{"file*name", true},          // contains *
-		{"file?name", true},          // contains ?
-		{"file\"name", true},         // contains "
+		{"", true},                // empty
+		{"path/traversal", true},  // contains /
+		{"path\\traversal", true}, // contains \
+		{"file:name", true},       // contains :
+		{".", true},               // reserved
+		{"..", true},              // reserved
+		{"file<name", true},       // contains <
+		{"file>name", true},       // contains >
+		{"file|name", true},       // contains |
+		{"file*name", true},       // contains *
+		{"file?name", true},       // contains ?
+		{"file\"name", true},      // contains "
 	}
 
 	for _, tt := range tests {

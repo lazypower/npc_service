@@ -190,7 +190,7 @@ func (q *QueryEngine) GetOrphanClaims() []*ClaimNode {
 
 // GetClaimNeighborhood returns the claim and all directly connected claims.
 type ClaimNeighborhood struct {
-	Center     *ClaimNode          `json:"center"`
+	Center     *ClaimNode           `json:"center"`
 	Incoming   []*RelationWithClaim `json:"incoming"`
 	Outgoing   []*RelationWithClaim `json:"outgoing"`
 	Conflicts  []ConflictGroup      `json:"conflicts,omitempty"`

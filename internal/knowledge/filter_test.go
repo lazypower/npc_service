@@ -122,9 +122,9 @@ func TestFilter_GetAccessLevel(t *testing.T) {
 		expected KnowledgeTier
 	}{
 		{
-			name:   "nil config returns default tier",
-			config: nil,
-			entity: &Entity{ID: "test"},
+			name:     "nil config returns default tier",
+			config:   nil,
+			entity:   &Entity{ID: "test"},
 			expected: TierPublic,
 		},
 		{

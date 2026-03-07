@@ -72,13 +72,13 @@ type ExecutorConfig struct {
 }
 
 type KnowledgeConfig struct {
-	Enabled               bool    `mapstructure:"enabled"`
-	EntitiesDir           string  `mapstructure:"entities_dir"`            // path to loreengine entity YAML files
-	FactTokenBudget       int     `mapstructure:"fact_token_budget"`       // reserved budget for fact injection (including overhead)
-	DefaultKnowledgeLevel string  `mapstructure:"default_knowledge_level"` // default tier for NPCs without explicit config
-	EnableSemanticSearch  bool    `mapstructure:"enable_semantic_search"`  // v0.2: embedding-based retrieval (not yet implemented)
-	EnableResolutionMemory bool   `mapstructure:"enable_resolution_memory"` // LCRM: light conversational resolution memory
-	ResolutionMemoryBias  float64 `mapstructure:"resolution_memory_bias"`  // LCRM: score bias for remembered entities (default: 0.05)
+	Enabled                bool    `mapstructure:"enabled"`
+	EntitiesDir            string  `mapstructure:"entities_dir"`             // path to loreengine entity YAML files
+	FactTokenBudget        int     `mapstructure:"fact_token_budget"`        // reserved budget for fact injection (including overhead)
+	DefaultKnowledgeLevel  string  `mapstructure:"default_knowledge_level"`  // default tier for NPCs without explicit config
+	EnableSemanticSearch   bool    `mapstructure:"enable_semantic_search"`   // v0.2: embedding-based retrieval (not yet implemented)
+	EnableResolutionMemory bool    `mapstructure:"enable_resolution_memory"` // LCRM: light conversational resolution memory
+	ResolutionMemoryBias   float64 `mapstructure:"resolution_memory_bias"`   // LCRM: score bias for remembered entities (default: 0.05)
 }
 
 type DebugConfig struct {

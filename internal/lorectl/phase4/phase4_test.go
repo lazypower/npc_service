@@ -30,7 +30,7 @@ func TestTokenJaccard(t *testing.T) {
 
 func TestTrigramJaccard(t *testing.T) {
 	cases := []struct {
-		a, b  string
+		a, b   string
 		minSim float64
 	}{
 		{"ornata", "ornata", 0.99},
@@ -196,8 +196,8 @@ func TestResolveWithoutEmbeddings(t *testing.T) {
 
 func TestNormalizedEditDistance(t *testing.T) {
 	cases := []struct {
-		a, b     string
-		maxDist  float64
+		a, b    string
+		maxDist float64
 	}{
 		{"ornata", "ornata", 0.01},
 		{"ornata", "ornate", 0.2},

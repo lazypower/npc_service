@@ -11,14 +11,14 @@ import (
 
 // Resolver handles entity resolution using similarity metrics
 type Resolver struct {
-	cfg             Config
+	cfg              Config
 	embeddingService *embedding.Service
 }
 
 // NewResolver creates a new entity resolver
 func NewResolver(cfg Config, embeddingService *embedding.Service) *Resolver {
 	return &Resolver{
-		cfg:             cfg,
+		cfg:              cfg,
 		embeddingService: embeddingService,
 	}
 }
