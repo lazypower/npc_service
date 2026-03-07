@@ -122,3 +122,29 @@ Required field: `id`. The `knowledge` block controls access to lore entities.
 - Target 80% code coverage
 - Tests must pass `go vet`
 - Test files: `*_test.go` alongside source files
+
+## Versioning
+
+This project follows [Semantic Versioning](https://semver.org/). Component versions should be updated as part of feature/bugfix work:
+
+- **MAJOR**: Breaking changes to APIs or data formats
+- **MINOR**: New features, backwards-compatible
+- **PATCH**: Bug fixes, backwards-compatible
+
+### Version Locations
+
+| Component | Version Location | Notes |
+|-----------|------------------|-------|
+| asterine-router | `internal/version/version.go` → `RouterVersion` | Printed on startup |
+| lorectl | `internal/version/version.go` → `LorectlVersion` | Shown via `--version` |
+| asterine-ide | `ui/asterine-ide/package.json` → `version` | Displayed in header |
+
+**Important:** When updating `IDEVersion` in `internal/version/version.go`, also update `version` in `ui/asterine-ide/package.json` to keep them in sync.
+
+### When to Update Versions
+
+- **New feature**: Bump MINOR version (e.g., 0.1.0 → 0.2.0)
+- **Bug fix**: Bump PATCH version (e.g., 0.1.0 → 0.1.1)
+- **Breaking change**: Bump MAJOR version (e.g., 0.1.0 → 1.0.0)
+
+Update versions as part of the PR that introduces the change, not as a separate commit.
