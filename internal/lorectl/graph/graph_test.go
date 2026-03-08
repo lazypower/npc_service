@@ -193,24 +193,77 @@ func TestDetectConflicts_NoConflicts(t *testing.T) {
 
 func TestAssembler_Assemble(t *testing.T) {
 	claims := []models.Claim{
-		{ClaimID: "c1", ClaimText: "Claim one", Evidence: "Evidence one"},
-		{ClaimID: "c2", ClaimText: "Claim two", Evidence: "Evidence two"},
+		{ClaimID: "c1", ClaimText: "Ornata possess humanoid bodies", Evidence: "ornata possess humanoid bodies"},
+		{ClaimID: "c2", ClaimText: "Humanoid bodies channel arcane energy", Evidence: "humanoid bodies channel arcane energy"},
 	}
 
 	relations := []models.Relation{
-		{RelationID: "r1", ClaimID: "c1", Verb: "relates_to", Object: "c2"},
+		{RelationID: "r1", ClaimID: "c1", Subject: "ornata", Verb: "possess", Object: "humanoid bodies"},
 	}
 
-	assembler := NewAssembler(DefaultAssemblyConfig())
+	cfg := DefaultAssemblyConfig()
+	cfg.RecomputeIDs = false
+	cfg.DeduplicationEnabled = false
+	cfg.ConflictDetectionEnabled = false
+
+	assembler := NewAssembler(cfg)
 	g := assembler.Assemble("doc1", claims, relations)
 
 	if g.DocID != "doc1" {
 		t.Errorf("DocID = %q, want %q", g.DocID, "doc1")
 	}
 
-	// IDs should be recomputed
 	if len(g.Claims) != 2 {
 		t.Errorf("Claims count = %d, want 2", len(g.Claims))
+	}
+
+	// "humanoid bodies" appears in c2's text, so r1 should link c1 → c2
+	if len(g.Relations) != 1 {
+		t.Errorf("Relations count = %d, want 1", len(g.Relations))
+	}
+}
+
+func TestAssembler_EntityResolution(t *testing.T) {
+	claims := []models.Claim{
+		{ClaimID: "c1", ClaimText: "Greybrim Station is a caravan waystation", Evidence: "greybrim station is a caravan waystation"},
+		{ClaimID: "c2", ClaimText: "Greybrim Station lies south of the Goldwound Mountains", Evidence: "greybrim station lies south of the goldwound mountains"},
+		{ClaimID: "c3", ClaimText: "The Goldwound Mountains are rich in ore", Evidence: "the goldwound mountains are rich in ore"},
+	}
+
+	relations := []models.Relation{
+		{RelationID: "r1", ClaimID: "c1", Subject: "greybrim station", Verb: "is", Object: "a caravan waystation"},
+		{RelationID: "r2", ClaimID: "c2", Subject: "greybrim station", Verb: "lies south of", Object: "the goldwound mountains"},
+	}
+
+	cfg := DefaultAssemblyConfig()
+	cfg.RecomputeIDs = false // keep original IDs for test clarity
+	cfg.DeduplicationEnabled = false
+	cfg.ConflictDetectionEnabled = false
+
+	assembler := NewAssembler(cfg)
+	g := assembler.Assemble("doc1", claims, relations)
+
+	// r1: Object "a caravan waystation" doesn't match c2/c3 directly, but Subject
+	//     "greybrim station" is shared with r2's source (c2), so r1 links c1→c2.
+	// r2: Object "the goldwound mountains" substring-matches c3.
+	if len(g.Relations) != 2 {
+		t.Fatalf("expected 2 relations, got %d", len(g.Relations))
+	}
+
+	var r2 *RelationEdge
+	for _, edge := range g.Relations {
+		if edge.Verb == "lies south of" {
+			r2 = edge
+		}
+	}
+	if r2 == nil {
+		t.Fatal("relation r2 not found in graph")
+	}
+	if r2.SourceClaimID != "c2" {
+		t.Errorf("r2 source = %q, want c2", r2.SourceClaimID)
+	}
+	if r2.TargetClaimID != "c3" {
+		t.Errorf("r2 target = %q, want c3 (goldwound mountains claim)", r2.TargetClaimID)
 	}
 }
 

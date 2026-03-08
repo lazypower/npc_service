@@ -27,7 +27,7 @@ var (
 // Component versions - update these when releasing
 const (
 	RouterVersion  = "0.1.0"
-	LorectlVersion = "0.4.2" // 0.4.2: Phase 2 parser accepts headerless relation output
+	LorectlVersion = "0.5.1" // 0.5.1: Subject co-reference linking for graph assembly
 	IDEVersion     = "0.1.0"
 )
 

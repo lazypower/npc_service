@@ -1,6 +1,9 @@
 package graph
 
 import (
+	"log"
+	"strings"
+
 	"npc_service/internal/lorectl/models"
 	"npc_service/internal/lorectl/normalize"
 )
@@ -56,36 +59,36 @@ func (a *Assembler) AssembleWithMetadata(docID string, claims []models.Claim, re
 	// Apply duplicate mapping
 	MergeDuplicates(g, duplicateMap)
 
-	// Step 4: Add relations (with updated claim references)
+	// Step 4: Build entity index and add relations
+	entityIndex := buildEntityIndex(g, relations, duplicateMap)
+
+	linked, dropped := 0, 0
 	for _, rel := range relations {
 		sourceID := rel.ClaimID
-		targetID := extractTargetFromRelation(rel)
-
-		// Update references if they point to duplicates
 		if canonical, ok := duplicateMap[sourceID]; ok {
 			sourceID = canonical
 		}
-		if canonical, ok := duplicateMap[targetID]; ok {
-			targetID = canonical
-		}
-
-		// Skip if either claim doesn't exist in graph
 		if _, ok := g.Claims[sourceID]; !ok {
+			dropped++
 			continue
 		}
-		if targetID != "" {
-			if _, ok := g.Claims[targetID]; !ok {
-				continue
-			}
+
+		targetID := resolveTarget(rel, sourceID, entityIndex, g)
+		if targetID == "" {
+			dropped++
+			continue
 		}
 
-		// Recompute relation ID if configured
-		if a.config.RecomputeIDs && targetID != "" {
+		if a.config.RecomputeIDs {
 			direction := extractDirection(rel)
 			rel.RelationID = normalize.ComputeRelationID(sourceID, targetID, rel.Verb, direction)
 		}
 
 		g.AddRelation(rel, sourceID, targetID, extractDirection(rel))
+		linked++
+	}
+	if dropped > 0 {
+		log.Printf("graph: linked %d relations, dropped %d (no target match)", linked, dropped)
 	}
 
 	// Step 5: Detect conflicts
@@ -120,21 +123,20 @@ func (a *Assembler) AssembleFromNodes(docID string, nodes []*ClaimNode, relation
 		g.Claims[node.ClaimID] = node
 	}
 
+	entityIndex := buildEntityIndex(g, relations, nil)
+
 	for _, rel := range relations {
 		sourceID := rel.ClaimID
-		targetID := extractTargetFromRelation(rel)
-		direction := extractDirection(rel)
-
 		if _, ok := g.Claims[sourceID]; !ok {
 			continue
 		}
-		if targetID != "" {
-			if _, ok := g.Claims[targetID]; !ok {
-				continue
-			}
+
+		targetID := resolveTarget(rel, sourceID, entityIndex, g)
+		if targetID == "" {
+			continue
 		}
 
-		g.AddRelation(rel, sourceID, targetID, direction)
+		g.AddRelation(rel, sourceID, targetID, extractDirection(rel))
 	}
 
 	g.ComputeStats()
@@ -159,20 +161,125 @@ func (a *Assembler) recomputeClaimIDs(docID string, claims []models.Claim) []mod
 	return result
 }
 
-// extractTargetFromRelation determines the target claim ID from a relation.
-//
-// The current relation model uses Subject/Object, so we need to determine
-// which is the "target" based on direction.
-func extractTargetFromRelation(rel models.Relation) string {
-	// For now, use Object as target
-	// In the future, this might be enhanced based on relation structure
-	return rel.Object
+// entityIndex maps normalized entity text to the set of claim IDs that mention it.
+type entityIndex map[string][]string
+
+// buildEntityIndex scans all relations and claim text to build a reverse map
+// from entity mentions to claim IDs. This enables resolving free-text
+// Subject/Object fields back to actual claims in the graph.
+func buildEntityIndex(g *Graph, relations []models.Relation, duplicateMap map[string]string) entityIndex {
+	idx := make(entityIndex)
+
+	// Index entities mentioned in relations (Subject/Object → source claim)
+	for _, rel := range relations {
+		claimID := rel.ClaimID
+		if duplicateMap != nil {
+			if canonical, ok := duplicateMap[claimID]; ok {
+				claimID = canonical
+			}
+		}
+		if _, ok := g.Claims[claimID]; !ok {
+			continue
+		}
+
+		subj := normalize.CanonicalClaimText(rel.Subject)
+		obj := normalize.CanonicalClaimText(rel.Object)
+
+		idx[subj] = appendUnique(idx[subj], claimID)
+		idx[obj] = appendUnique(idx[obj], claimID)
+	}
+
+	// Index claim text so claims not sourcing a relation can still be targets
+	for _, node := range g.Claims {
+		canonical := normalize.CanonicalClaimText(node.ClaimText)
+		tokens := strings.Fields(canonical)
+		// Register NounNameHint as an entity key
+		if node.NounNameHint != "" {
+			hint := normalize.CanonicalClaimText(node.NounNameHint)
+			idx[hint] = appendUnique(idx[hint], node.ClaimID)
+		}
+		// Register multi-word subsequences (2-4 tokens) for substring matching
+		for width := 2; width <= 4 && width <= len(tokens); width++ {
+			for i := 0; i <= len(tokens)-width; i++ {
+				phrase := strings.Join(tokens[i:i+width], " ")
+				idx[phrase] = appendUnique(idx[phrase], node.ClaimID)
+			}
+		}
+	}
+
+	return idx
+}
+
+// resolveTarget finds the best target claim ID for a relation.
+// Resolution strategy (in priority order):
+//  1. Object text matches an indexed entity exactly
+//  2. Object text is a substring of another claim's text
+//  3. Subject entity is shared with another claim (co-reference link)
+//  4. Token Jaccard fuzzy match on Object text against claim text
+func resolveTarget(rel models.Relation, sourceID string, idx entityIndex, g *Graph) string {
+	obj := normalize.CanonicalClaimText(rel.Object)
+	subj := normalize.CanonicalClaimText(rel.Subject)
+
+	// 1. Direct index lookup — Object text matches an indexed entity
+	if candidates, ok := idx[obj]; ok {
+		for _, cid := range candidates {
+			if cid != sourceID {
+				return cid
+			}
+		}
+	}
+
+	// 2. Substring match — Object text appears inside a claim's canonical text
+	for _, node := range g.Claims {
+		if node.ClaimID == sourceID {
+			continue
+		}
+		canonical := normalize.CanonicalClaimText(node.ClaimText)
+		if strings.Contains(canonical, obj) {
+			return node.ClaimID
+		}
+	}
+
+	// 3. Subject co-reference — another claim shares this relation's Subject entity.
+	// This links "greybrim station | is | waystation" to "greybrim station | lies south of | mountains"
+	// via the shared "greybrim station" Subject.
+	if candidates, ok := idx[subj]; ok && len(candidates) > 1 {
+		for _, cid := range candidates {
+			if cid != sourceID {
+				return cid
+			}
+		}
+	}
+
+	// 4. Token Jaccard similarity — fuzzy match against claim text
+	const minSimilarity = 0.50
+	bestID := ""
+	bestScore := 0.0
+	for _, node := range g.Claims {
+		if node.ClaimID == sourceID {
+			continue
+		}
+		score := normalize.TokenJaccard(obj, node.ClaimText)
+		if score > bestScore && score >= minSimilarity {
+			bestScore = score
+			bestID = node.ClaimID
+		}
+	}
+
+	return bestID
+}
+
+func appendUnique(slice []string, val string) []string {
+	for _, s := range slice {
+		if s == val {
+			return slice
+		}
+	}
+	return append(slice, val)
 }
 
 // extractDirection determines the direction from relation metadata.
 func extractDirection(rel models.Relation) string {
-	// Default to forward direction
-	// Could be enhanced to parse from relation metadata
 	return "->"
 }
 
@@ -207,24 +314,20 @@ func (a *Assembler) AssembleMultiDoc(docClaims map[string][]models.Claim, docRel
 	MergeDuplicates(g, duplicateMap)
 
 	// Add relations
+	entityIndex := buildEntityIndex(g, allRelations, duplicateMap)
+
 	for _, rel := range allRelations {
 		sourceID := rel.ClaimID
-		targetID := extractTargetFromRelation(rel)
-
 		if canonical, ok := duplicateMap[sourceID]; ok {
 			sourceID = canonical
 		}
-		if canonical, ok := duplicateMap[targetID]; ok {
-			targetID = canonical
-		}
-
 		if _, ok := g.Claims[sourceID]; !ok {
 			continue
 		}
-		if targetID != "" {
-			if _, ok := g.Claims[targetID]; !ok {
-				continue
-			}
+
+		targetID := resolveTarget(rel, sourceID, entityIndex, g)
+		if targetID == "" {
+			continue
 		}
 
 		g.AddRelation(rel, sourceID, targetID, extractDirection(rel))
