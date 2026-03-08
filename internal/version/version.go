@@ -27,7 +27,7 @@ var (
 // Component versions - update these when releasing
 const (
 	RouterVersion  = "0.1.0"
-	LorectlVersion = "0.2.0" // 0.2.0: Document frontmatter & knowledge tier propagation
+	LorectlVersion = "0.4.2" // 0.4.2: Phase 2 parser accepts headerless relation output
 	IDEVersion     = "0.1.0"
 )
 

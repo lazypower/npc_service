@@ -1034,6 +1034,11 @@ func runPhase2File(path string, cfg *config.Config) error {
 			continue
 		}
 
+		if !workspace.ClaimsExist(chk.ChunkID) {
+			fmt.Printf("  Phase 2: skipped (no claims file)\n")
+			continue
+		}
+
 		claims, err := workspace.ReadClaims(chk.ChunkID)
 		if err != nil {
 			log.Printf("Error reading claims: %v\n", err)
@@ -1042,6 +1047,7 @@ func runPhase2File(path string, cfg *config.Config) error {
 		}
 
 		if len(claims) == 0 {
+			fmt.Printf("  Phase 2: skipped (0 claims)\n")
 			continue
 		}
 
