@@ -191,7 +191,6 @@ func (r *watchedRegistry) watchLoop() {
 	}
 }
 
-
 // scheduleReindex debounces rapid file changes
 func (r *watchedRegistry) scheduleReindex() {
 	r.debounceMu.Lock()

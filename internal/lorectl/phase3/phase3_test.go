@@ -193,13 +193,13 @@ Another invalid line`,
 			expected: 2,
 		},
 		{
-			name: "empty input",
-			input: "",
+			name:     "empty input",
+			input:    "",
 			expected: 0,
 		},
 		{
-			name: "only header",
-			input: "ENTITIES:\n",
+			name:     "only header",
+			input:    "ENTITIES:\n",
 			expected: 0,
 		},
 	}

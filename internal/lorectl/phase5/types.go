@@ -155,9 +155,9 @@ type BuildStats struct {
 
 // GraphOutput is the file output structure for Phase 5.
 type GraphOutput struct {
-	SchemaVersion string         `json:"schema_version"`
+	SchemaVersion string          `json:"schema_version"`
 	Graph         *KnowledgeGraph `json:"graph"`
-	BuildStats    BuildStats     `json:"build_stats"`
+	BuildStats    BuildStats      `json:"build_stats"`
 }
 
 // OutputError represents a Phase 5 output error.

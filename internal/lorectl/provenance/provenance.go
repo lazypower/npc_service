@@ -126,21 +126,21 @@ func (t *Tracker) SetEmbeddingInfo(model, fingerprint string) {
 // ForClaim creates a provenance record for a claim.
 func (t *Tracker) ForClaim(docID, chunkID, parseQuality, matchStatus string, matchScore float64, cacheHit bool) Record {
 	return Record{
-		RunID:                 t.runID,
-		Timestamp:             time.Now(),
-		ClaimModel:            t.claimModel,
-		ClaimPromptVersion:    ClaimPromptVersion,
-		NormalizerVersion:     t.normalizerVersion,
-		ChunkerVersion:        t.chunkerVersion,
-		CanonicalizerVersion:  t.canonicalizerVersion,
-		EmbeddingModel:        t.embeddingModel,
-		EmbeddingFingerprint:  t.embeddingFingerprint,
-		ParseQuality:          parseQuality,
-		MatchStatus:           matchStatus,
-		MatchScore:            matchScore,
-		DocID:                 docID,
-		ChunkID:               chunkID,
-		CacheHit:              cacheHit,
+		RunID:                t.runID,
+		Timestamp:            time.Now(),
+		ClaimModel:           t.claimModel,
+		ClaimPromptVersion:   ClaimPromptVersion,
+		NormalizerVersion:    t.normalizerVersion,
+		ChunkerVersion:       t.chunkerVersion,
+		CanonicalizerVersion: t.canonicalizerVersion,
+		EmbeddingModel:       t.embeddingModel,
+		EmbeddingFingerprint: t.embeddingFingerprint,
+		ParseQuality:         parseQuality,
+		MatchStatus:          matchStatus,
+		MatchScore:           matchScore,
+		DocID:                docID,
+		ChunkID:              chunkID,
+		CacheHit:             cacheHit,
 	}
 }
 
@@ -193,9 +193,9 @@ type Summary struct {
 	TotalRelations int `json:"total_relations"`
 
 	// Cache stats
-	ClaimCacheHits     int `json:"claim_cache_hits"`
-	RelationCacheHits  int `json:"relation_cache_hits"`
-	ClaimCacheMisses   int `json:"claim_cache_misses"`
+	ClaimCacheHits      int `json:"claim_cache_hits"`
+	RelationCacheHits   int `json:"relation_cache_hits"`
+	ClaimCacheMisses    int `json:"claim_cache_misses"`
 	RelationCacheMisses int `json:"relation_cache_misses"`
 
 	// Parse quality breakdown
@@ -204,9 +204,9 @@ type Summary struct {
 	DirtyParses   int `json:"dirty_parses"`
 
 	// Match status breakdown
-	ExactMatches   int `json:"exact_matches"`
-	FuzzyMatches   int `json:"fuzzy_matches"`
-	NoMatches      int `json:"no_matches"`
+	ExactMatches int `json:"exact_matches"`
+	FuzzyMatches int `json:"fuzzy_matches"`
+	NoMatches    int `json:"no_matches"`
 
 	// Versions used
 	NormalizerVersion    string `json:"normalizer_version"`

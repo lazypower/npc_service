@@ -18,8 +18,8 @@ func DeduplicateClaims(claims []models.Claim, cfg AssemblyConfig) ([]models.Clai
 	}
 
 	// Find duplicate groups
-	duplicateMap := make(map[string]string)   // duplicate ID -> canonical ID
-	canonical := make(map[string]models.Claim) // canonical ID -> merged claim
+	duplicateMap := make(map[string]string)       // duplicate ID -> canonical ID
+	canonical := make(map[string]models.Claim)    // canonical ID -> merged claim
 	mergedDuplicates := make(map[string][]string) // canonical ID -> list of duplicate IDs
 
 	for i, claim := range claims {

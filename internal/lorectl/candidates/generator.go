@@ -7,8 +7,8 @@ import (
 // Generate produces candidate pairs for relation confirmation.
 //
 // The generator combines multiple strategies:
-//   1. Locality bias - claims in nearby chunks
-//   2. Semantic kNN - claims with similar embeddings
+//  1. Locality bias - claims in nearby chunks
+//  2. Semantic kNN - claims with similar embeddings
 //
 // Pairs are deduplicated and capped at max_pairs_per_doc.
 //

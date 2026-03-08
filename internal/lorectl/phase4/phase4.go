@@ -181,11 +181,11 @@ func joinTokens(tokens []string) string {
 
 // ComputeResolutionSummary creates a summary of resolution results
 type ResolutionSummary struct {
-	TotalResolved     int            `json:"total_resolved"`
-	TotalMerged       int            `json:"total_merged"`
-	TypeDistribution  map[string]int `json:"type_distribution"`
-	LargestCluster    int            `json:"largest_cluster"`
-	AverageAliases    float64        `json:"average_aliases"`
+	TotalResolved    int            `json:"total_resolved"`
+	TotalMerged      int            `json:"total_merged"`
+	TypeDistribution map[string]int `json:"type_distribution"`
+	LargestCluster   int            `json:"largest_cluster"`
+	AverageAliases   float64        `json:"average_aliases"`
 }
 
 // ComputeSummary generates summary statistics

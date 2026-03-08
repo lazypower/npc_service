@@ -394,6 +394,17 @@ func parseClaimLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMeta
 		return models.Claim{}, fmt.Errorf("invalid claim ID format: %s", claimID)
 	}
 
+	// Phase 10.3: Inherit tier/world/timeline from chunk metadata
+	var tier, world, timeline string
+	if chunkMeta != nil {
+		tier = chunkMeta.DocumentTier
+		world = chunkMeta.DocumentWorld
+		timeline = chunkMeta.DocumentTimeline
+	}
+	if tier == "" {
+		tier = "public" // Default tier
+	}
+
 	return models.Claim{
 		ClaimID:          claimID,
 		ChunkID:          chunk.ChunkID,
@@ -404,6 +415,9 @@ func parseClaimLine(line string, chunk models.Chunk, chunkMeta *models.ChunkMeta
 		FullSentence:     fullSentence,
 		NounNameHint:     "",
 		ContextWindow:    contextWindow, // Phase 10.2: NEW
+		Tier:             tier,          // Phase 10.3: NEW
+		World:            world,         // Phase 10.3: NEW
+		Timeline:         timeline,      // Phase 10.3: NEW
 	}, nil
 }
 

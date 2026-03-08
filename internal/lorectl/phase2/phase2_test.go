@@ -33,6 +33,31 @@ func TestParseRelationsOutputValid(t *testing.T) {
 	}
 }
 
+func TestParseRelationsOutputHeaderless(t *testing.T) {
+	chunk := models.Chunk{
+		ChunkID: "abcdef0123456789",
+		Content: phase1.SanitizeText("greybrim station is a caravan waystation in the ashen steppes. greybrim station lies south of the goldwound mountains."),
+	}
+	raw := strings.Join([]string{
+		`greybrim station | is | a caravan waystation in the ashen steppes || "greybrim station is a caravan waystation in the ashen steppes"`,
+		`greybrim station | lies | south of the goldwound mountains || "greybrim station lies south of the goldwound mountains"`,
+	}, "\n")
+
+	relations, err := ParseRelationsOutput(raw, chunk, nil, contextwindow.Config{Enabled: false})
+	if err != nil {
+		t.Fatalf("parse headerless relations: %v", err)
+	}
+	if len(relations) != 2 {
+		t.Fatalf("expected 2 relations, got %d", len(relations))
+	}
+	if relations[0].Subject != "greybrim station" {
+		t.Errorf("expected subject 'greybrim station', got %q", relations[0].Subject)
+	}
+	if relations[1].Verb != "lies" {
+		t.Errorf("expected verb 'lies', got %q", relations[1].Verb)
+	}
+}
+
 func TestParseRelationsOutputZero(t *testing.T) {
 	chunk := models.Chunk{ChunkID: "abcdef0123456789", Content: phase1.SanitizeText("irrelevant")}
 	raw := "RELATIONS:\n"
@@ -52,7 +77,7 @@ func TestParseRelationsOutputMalformed(t *testing.T) {
 		name string
 		raw  string
 	}{
-		{name: "missing section", raw: "sky | is | blue || \"sky is blue\""},
+		{name: "no relations or header", raw: "some random text with no pipes"},
 		{name: "missing delimiter", raw: "RELATIONS:\n sky | is | blue"},
 		{name: "missing triple", raw: "RELATIONS:\n sky || \"sky\""},
 		{name: "empty evidence", raw: "RELATIONS:\n sky | is | blue || \"\""},

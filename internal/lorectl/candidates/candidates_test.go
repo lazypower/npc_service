@@ -92,8 +92,8 @@ func TestSemanticKNN_Basic(t *testing.T) {
 	// Create claims with known embeddings
 	claims := []ClaimInfo{
 		{Index: 0, Embedding: []float32{1, 0, 0}},
-		{Index: 1, Embedding: []float32{0.9, 0.1, 0}},  // similar to 0
-		{Index: 2, Embedding: []float32{0, 1, 0}},      // orthogonal
+		{Index: 1, Embedding: []float32{0.9, 0.1, 0}},   // similar to 0
+		{Index: 2, Embedding: []float32{0, 1, 0}},       // orthogonal
 		{Index: 3, Embedding: []float32{0.95, 0.05, 0}}, // very similar to 0
 	}
 

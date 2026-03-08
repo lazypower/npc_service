@@ -30,6 +30,7 @@ import (
 	"npc_service/internal/lorectl/retry"
 	"npc_service/internal/lorectl/ryr"
 	"npc_service/internal/lorectl/workspace"
+	"npc_service/internal/version"
 )
 
 var (
@@ -51,14 +52,13 @@ var (
 	relationRetryFlag   int
 	fallbackModelFlag   string
 	// Phase 10.2: Context window flags
-	contextEnabledFlag   bool
-	contextPreFlag       int
-	contextPostFlag      int
+	contextEnabledFlag bool
+	contextPreFlag     int
+	contextPostFlag    int
 	// Phase 6: Export flags
-	exportOutputDir        string
-	exportWorld            string
-	exportEmbeddingIndex   bool
-	version         = "dev"
+	exportOutputDir      string
+	exportWorld          string
+	exportEmbeddingIndex bool
 	exitFunc             = os.Exit
 	resolveTargets       = paths.ResolveTargets
 	logProgress          = paths.LogProgress
@@ -82,10 +82,15 @@ func main() {
 }
 
 var rootCmd = &cobra.Command{
-	Use:     "lorectl",
-	Short:   "Lore Compiler - Extract structured data from worldbuilding text",
-	Long:    `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
-	Version: version,
+	Use:   "lorectl",
+	Short: "Lore Compiler - Extract structured data from worldbuilding text",
+	Long:  `A deterministic, resumable extraction pipeline for converting unstructured worldbuilding text into structured semantic data.`,
+}
+
+func init() {
+	// Set version - use VersionOnly to avoid "lorectl lorectl" since cobra prefixes with command name
+	info := version.GetLorectlInfo()
+	rootCmd.Version = info.VersionOnly()
 }
 
 var chunkCmd = &cobra.Command{
@@ -1029,6 +1034,11 @@ func runPhase2File(path string, cfg *config.Config) error {
 			continue
 		}
 
+		if !workspace.ClaimsExist(chk.ChunkID) {
+			fmt.Printf("  Phase 2: skipped (no claims file)\n")
+			continue
+		}
+
 		claims, err := workspace.ReadClaims(chk.ChunkID)
 		if err != nil {
 			log.Printf("Error reading claims: %v\n", err)
@@ -1037,6 +1047,7 @@ func runPhase2File(path string, cfg *config.Config) error {
 		}
 
 		if len(claims) == 0 {
+			fmt.Printf("  Phase 2: skipped (0 claims)\n")
 			continue
 		}
 

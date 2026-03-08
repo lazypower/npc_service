@@ -38,11 +38,11 @@ var (
 	headingRegex = regexp.MustCompile(`(?m)^\s{0,3}(#{1,6})\s*`)
 
 	// Markdown emphasis: *, **, _, __, ~~
-	boldAsteriskRegex      = regexp.MustCompile(`\*\*([^*]+)\*\*`)
-	boldUnderscoreRegex    = regexp.MustCompile(`__([^_]+)__`)
-	italicAsteriskRegex    = regexp.MustCompile(`\*([^*]+)\*`)
-	italicUnderscoreRegex  = regexp.MustCompile(`_([^_]+)_`)
-	strikethroughRegex     = regexp.MustCompile(`~~([^~]+)~~`)
+	boldAsteriskRegex     = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	boldUnderscoreRegex   = regexp.MustCompile(`__([^_]+)__`)
+	italicAsteriskRegex   = regexp.MustCompile(`\*([^*]+)\*`)
+	italicUnderscoreRegex = regexp.MustCompile(`_([^_]+)_`)
+	strikethroughRegex    = regexp.MustCompile(`~~([^~]+)~~`)
 
 	// Markdown links: [text](url)
 	linkRegex = regexp.MustCompile(`\[([^\]]+)\]\([^)]+\)`)
@@ -80,7 +80,7 @@ var unicodeReplacements = map[rune]rune{
 	'\u201D': '"',  // Right double quote → straight quote
 	'\u2018': '\'', // Left single quote → straight quote
 	'\u2019': '\'', // Right single quote → straight quote
-	'\u2026': '.', // Ellipsis → single period (we'll handle the rest)
+	'\u2026': '.',  // Ellipsis → single period (we'll handle the rest)
 }
 
 // Result holds the normalization result with version info

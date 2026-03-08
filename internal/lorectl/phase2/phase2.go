@@ -190,7 +190,21 @@ func ParseRelationsOutputWithQueue(raw string, chunk models.Chunk, chunkMeta *mo
 	}
 
 	if relationsStart == -1 {
-		return nil, fmt.Errorf("RELATIONS: section not found")
+		// Fallback: detect headerless relation lines by format
+		// Valid relation lines contain | and ||
+		hasRelationLines := false
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && strings.Contains(trimmed, "|") && strings.Contains(trimmed, "||") {
+				hasRelationLines = true
+				break
+			}
+		}
+		if !hasRelationLines {
+			return nil, fmt.Errorf("RELATIONS: section not found")
+		}
+		log.Printf("WARNING: RELATIONS: header not found, falling back to headerless parsing")
+		relationsStart = -1 // parse from line 0 (loop starts at relationsStart+1=0)
 	}
 
 	result := &ParseResult{

@@ -139,8 +139,8 @@ func TestCanAccess(t *testing.T) {
 		{TierSecret, TierForbidden, false},
 		{TierForbidden, TierForbidden, true},
 		// Legacy alias (rumors -> private)
-		{TierPublic, TierRumors, false},  // rumors -> private, public can't access
-		{TierPrivate, TierRumors, true},  // rumors -> private, private can access
+		{TierPublic, TierRumors, false}, // rumors -> private, public can't access
+		{TierPrivate, TierRumors, true}, // rumors -> private, private can access
 	}
 
 	for _, tt := range tests {

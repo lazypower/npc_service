@@ -7,10 +7,10 @@ import (
 
 func TestValidateEntity(t *testing.T) {
 	tests := []struct {
-		name      string
-		entity    Entity
-		wantErr   error
-		wantNil   bool
+		name    string
+		entity  Entity
+		wantErr error
+		wantNil bool
 	}{
 		{
 			name: "valid entity",

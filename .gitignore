@@ -1,5 +1,5 @@
-# Binaries
-asterine-router
+# Binaries (at repo root only)
+/asterine-router
 /lorectl
 *.exe
 *.dll
@@ -20,9 +20,18 @@ audio/
 workspace/
 lore_processing/
 
-# Node modules (wscat only)
+# Node modules
 node_modules/
 package-lock.json
+
+# Asterine IDE build artifacts
+ui/asterine-ide/.svelte-kit/
+ui/asterine-ide/build/
+ui/asterine-ide/.devbox/
+
+# Playwright
+ui/asterine-ide/playwright-report/
+ui/asterine-ide/test-results/
 
 # Documentation artifacts
 AGENTS.md

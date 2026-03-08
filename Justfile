@@ -5,16 +5,22 @@
 default:
     @just --list
 
+# Version ldflags
+VERSION_PKG := "npc_service/internal/version"
+GIT_COMMIT := `git rev-parse --short HEAD 2>/dev/null || echo "unknown"`
+BUILD_TIME := `date -u +%Y-%m-%dT%H:%M:%SZ`
+LDFLAGS := "-X " + VERSION_PKG + ".GitCommit=" + GIT_COMMIT + " -X " + VERSION_PKG + ".BuildTime=" + BUILD_TIME
+
 # Build the server binary
 build:
     @echo "Building asterine-router..."
-    devbox run go build -o asterine-router cmd/asterine-router/main.go
-    devbox run go build -o lorectl cmd/lorectl/main.go
+    devbox run go build -ldflags '{{LDFLAGS}}' -o asterine-router cmd/asterine-router/main.go
+    devbox run go build -ldflags '{{LDFLAGS}}' -o lorectl cmd/lorectl/main.go
 
 # Build using native Go (no devbox)
 build-native:
     @echo "Building asterine-router with native Go..."
-    go build -o asterine-router cmd/asterine-router/main.go
+    go build -ldflags '{{LDFLAGS}}' -o asterine-router cmd/asterine-router/main.go
 
 # Build all internal packages (verification)
 build-all:
@@ -146,6 +152,57 @@ log:
 pre-commit: check test build
     @echo "✅ Pre-commit checks passed!"
 
+# === IDE COMMANDS ===
+
+# Build IDE for production
+ide-build:
+    @echo "Building Asterine IDE..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run build"
+
+# Run IDE development server
+ide-dev:
+    @echo "Starting Asterine IDE dev server..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run dev -- --host"
+
+# Install IDE dependencies
+ide-install:
+    @echo "Installing IDE dependencies..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm install"
+
+# Check IDE TypeScript
+ide-check:
+    @echo "Checking IDE TypeScript..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run check"
+
+# Run IDE unit tests
+ide-test:
+    @echo "Running IDE unit tests..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run test"
+
+# Run IDE e2e tests (headless)
+ide-test-e2e:
+    @echo "Running IDE e2e tests..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run test:e2e"
+
+# Run IDE e2e tests with Playwright UI
+ide-test-e2e-ui:
+    @echo "Running IDE e2e tests with UI..."
+    devbox run -- bash -c "cd ui/asterine-ide && npm run test:e2e:ui"
+
+# Install Playwright browsers
+ide-install-browsers:
+    @echo "Installing Playwright browsers..."
+    devbox run -- bash -c "cd ui/asterine-ide && npx playwright install chromium"
+
+# Clean IDE build artifacts
+ide-clean:
+    @echo "Cleaning IDE build artifacts..."
+    rm -rf ui/asterine-ide/build ui/asterine-ide/.svelte-kit ui/asterine-ide/node_modules
+
+# Build everything (IDE first, then router with embedded files)
+build-with-ide: ide-build build
+    @echo "✅ Built router with embedded IDE"
+
 # Start Ollama with recommended model
 ollama:
     @echo "Starting Ollama with qwen2.5:3b..."
@@ -172,7 +229,7 @@ install-tools:
 # Build lorectl
 lorectl-build:
     @echo "Building lorectl..."
-    devbox run go build -ldflags="-X main.version=$(git rev-parse --short HEAD)" -o lorectl cmd/lorectl/main.go
+    devbox run go build -ldflags '{{LDFLAGS}}' -o lorectl cmd/lorectl/main.go
 
 # Run lorectl tests
 lorectl-test:

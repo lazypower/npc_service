@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -70,7 +71,7 @@ type GenerateOptions struct {
 	NumPredict  int     `json:"num_predict,omitempty"`
 }
 
-// GenerateRequest represents an LLM generation request
+// GenerateRequest represents an Ollama generation request
 type GenerateRequest struct {
 	Model   string          `json:"model"`
 	Prompt  string          `json:"prompt"`
@@ -78,7 +79,7 @@ type GenerateRequest struct {
 	Stream  bool            `json:"stream"`
 }
 
-// GenerateResponse represents an LLM generation response
+// GenerateResponse represents an Ollama generation response
 type GenerateResponse struct {
 	Text       string `json:"text"`
 	Response   string `json:"response"`
@@ -88,13 +89,49 @@ type GenerateResponse struct {
 	Thinking   string `json:"thinking,omitempty"`    // qwen3 thinking mode content
 }
 
-// Generate sends a prompt to the LLM and returns the response
+// ChatRequest represents an OpenAI-compatible /v1/chat/completions request
+type ChatRequest struct {
+	Model       string        `json:"model"`
+	Messages    []ChatMessage `json:"messages"`
+	MaxTokens   int           `json:"max_tokens"`
+	Temperature float64       `json:"temperature"`
+	TopP        float64       `json:"top_p"`
+	Seed        *int          `json:"seed,omitempty"`
+}
+
+// ChatMessage represents a single message in a chat completions request
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatResponse represents an OpenAI-compatible /v1/chat/completions response
+type ChatResponse struct {
+	Choices []ChatChoice `json:"choices"`
+}
+
+// ChatChoice represents a single chat completion choice
+type ChatChoice struct {
+	Message ChatMessage `json:"message"`
+}
+
+// isOpenAICompat returns true if the base URL indicates an OpenAI-compatible server.
+func (c *Client) isOpenAICompat() bool {
+	return strings.Contains(c.BaseURL, "/v1")
+}
+
+// Generate sends a prompt to the LLM and returns the response.
+// Auto-detects OpenAI-compatible mode when BaseURL contains /v1.
 // Spec reference: Section 7.3 (temperature=0, top_p=1)
 func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
-	temperature := c.Temperature
-	if temperature == 0 {
-		temperature = 0.0
+	if c.isOpenAICompat() {
+		return c.generateOpenAI(ctx, prompt)
 	}
+	return c.generateOllama(ctx, prompt)
+}
+
+func (c *Client) generateOllama(ctx context.Context, prompt string) (string, error) {
+	temperature := c.Temperature
 
 	// Disable qwen3's "thinking mode" to prevent token exhaustion on reasoning
 	// before producing output. Add /no_think suffix to prompts for qwen3 models.
@@ -121,58 +158,19 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("marshal request: %w", err)
 	}
 
+	endpoint := strings.TrimRight(c.BaseURL, "/") + "/api/generate"
 	if c.Debug {
-		log.Printf("LLM request to %s/generate\n", c.BaseURL)
+		log.Printf("LLM request [ollama] to %s\n", endpoint)
 		log.Printf("LLM request body: %s\n", string(body))
 	}
 
-	reqCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	httpReq, err := http.NewRequestWithContext(reqCtx, "POST", c.BaseURL+"/generate", bytes.NewReader(body))
+	respBody, err := c.doRequest(ctx, endpoint, body)
 	if err != nil {
-		return "", fmt.Errorf("create request: %w", err)
-	}
-
-	httpReq.Header.Set("Content-Type", "application/json")
-	if c.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-
-	signalCtx, stopSignal := signal.NotifyContext(reqCtx, os.Interrupt)
-	defer stopSignal()
-	httpReq = httpReq.WithContext(signalCtx)
-
-	resp, err := c.HTTPClient.Do(httpReq)
-	if err != nil {
-		return "", fmt.Errorf("send request: %w", err)
-	}
-	defer func() {
-		cancel()
-		_ = signalCtx
-		if resp.Body != nil {
-			resp.Body.Close()
-		}
-	}()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		if c.Debug {
-			log.Printf("LLM error response: %s\n", string(body))
-		}
-		return "", fmt.Errorf("LLM error %d: %s", resp.StatusCode, string(body))
-	}
-
-	body, err = io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("read response: %w", err)
-	}
-	if c.Debug {
-		log.Printf("LLM response body: %s\n", string(body))
+		return "", err
 	}
 
 	var genResp GenerateResponse
-	if err := json.Unmarshal(body, &genResp); err != nil {
+	if err := json.Unmarshal(respBody, &genResp); err != nil {
 		return "", fmt.Errorf("decode response: %w", err)
 	}
 
@@ -192,6 +190,115 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	}
 
 	return "", fmt.Errorf("empty LLM response")
+}
+
+const chatSystemMessage = "You are a structured data extraction assistant. Follow the output format exactly. Do not explain your reasoning."
+
+func (c *Client) generateOpenAI(ctx context.Context, prompt string) (string, error) {
+	temperature := c.Temperature
+
+	req := ChatRequest{
+		Model: c.Model,
+		Messages: []ChatMessage{
+			{Role: "system", Content: chatSystemMessage},
+			{Role: "user", Content: prompt},
+		},
+		MaxTokens:   4000,
+		Temperature: temperature,
+		TopP:        1.0,
+		Seed:        c.Seed,
+	}
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return "", fmt.Errorf("marshal request: %w", err)
+	}
+
+	endpoint := strings.TrimRight(c.BaseURL, "/") + "/chat/completions"
+	if c.Debug {
+		log.Printf("LLM request [openai-compat] to %s\n", endpoint)
+		log.Printf("LLM request body: %s\n", string(body))
+	}
+
+	respBody, err := c.doRequest(ctx, endpoint, body)
+	if err != nil {
+		return "", err
+	}
+
+	var chatResp ChatResponse
+	if err := json.Unmarshal(respBody, &chatResp); err != nil {
+		return "", fmt.Errorf("decode response: %w", err)
+	}
+
+	if len(chatResp.Choices) == 0 || chatResp.Choices[0].Message.Content == "" {
+		return "", fmt.Errorf("empty LLM response: no choices returned")
+	}
+
+	// Safety net: strip any leaked chat template tokens
+	return stripChatTemplate(chatResp.Choices[0].Message.Content), nil
+}
+
+var chatTemplateTokenRe = regexp.MustCompile(`<\|[^|]+\|>`)
+
+// stripChatTemplate removes chat template artifacts leaked by /v1/completions
+// models. Takes content after the last <|message|> marker, strips remaining
+// template tokens, and trims whitespace.
+func stripChatTemplate(s string) string {
+	if idx := strings.LastIndex(s, "<|message|>"); idx != -1 {
+		s = s[idx+len("<|message|>"):]
+	}
+	s = chatTemplateTokenRe.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
+
+// doRequest sends a POST request and returns the response body.
+func (c *Client) doRequest(ctx context.Context, endpoint string, body []byte) ([]byte, error) {
+	reqCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, "POST", endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("create request: %w", err)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	if c.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
+
+	signalCtx, stopSignal := signal.NotifyContext(reqCtx, os.Interrupt)
+	defer stopSignal()
+	httpReq = httpReq.WithContext(signalCtx)
+
+	resp, err := c.HTTPClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("send request: %w", err)
+	}
+	defer func() {
+		cancel()
+		_ = signalCtx
+		if resp.Body != nil {
+			resp.Body.Close()
+		}
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(resp.Body)
+		if c.Debug {
+			log.Printf("LLM error response: %s\n", string(errBody))
+		}
+		return nil, fmt.Errorf("LLM error %d: %s", resp.StatusCode, string(errBody))
+	}
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if c.Debug {
+		log.Printf("LLM response body: %s\n", string(respBody))
+	}
+
+	return respBody, nil
 }
 
 // MockClient provides a mock LLM for testing

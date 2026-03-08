@@ -1,0 +1,12 @@
+{
+  "packages": ["nodejs@20", "npm@latest"],
+  "shell": {
+    "init_hook": ["npm install"],
+    "scripts": {
+      "dev": "npm run dev",
+      "build": "npm run build",
+      "test": "npm run test",
+      "check": "npm run check"
+    }
+  }
+}

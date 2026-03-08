@@ -1,0 +1,49 @@
+# Asterine IDE development tasks
+
+# Run development server
+dev:
+    npm run dev -- --host --port 5173
+
+# Build for production
+build:
+    npm run build
+
+# Run TypeScript check
+check:
+    npm run check
+
+# Run unit tests
+test:
+    npm run test
+
+# Run e2e tests (headless)
+test-e2e:
+    npm run test:e2e
+
+# Run e2e tests with UI
+test-e2e-ui:
+    npm run test:e2e:ui
+
+# Run e2e tests headed (visible browser)
+test-e2e-headed:
+    npm run test:e2e:headed
+
+# Run e2e tests in debug mode
+test-e2e-debug:
+    npm run test:e2e:debug
+
+# Install dependencies
+install:
+    npm install
+
+# Install Playwright browsers
+install-browsers:
+    npx playwright install chromium
+
+# Clean build artifacts
+clean:
+    rm -rf build .svelte-kit node_modules
+
+# Clean Playwright artifacts
+clean-e2e:
+    rm -rf playwright-report test-results

@@ -20,20 +20,20 @@ type ResolvedEntity struct {
 
 // ResolutionStats tracks statistics from the resolution process
 type ResolutionStats struct {
-	InputEntities   int `json:"input_entities"`
-	OutputEntities  int `json:"output_entities"`
-	ClustersMerged  int `json:"clusters_merged"`
-	Singletons      int `json:"singletons"`
-	EmbeddingsUsed  int `json:"embeddings_used,omitempty"`
-	CacheHits       int `json:"cache_hits,omitempty"`
+	InputEntities  int `json:"input_entities"`
+	OutputEntities int `json:"output_entities"`
+	ClustersMerged int `json:"clusters_merged"`
+	Singletons     int `json:"singletons"`
+	EmbeddingsUsed int `json:"embeddings_used,omitempty"`
+	CacheHits      int `json:"cache_hits,omitempty"`
 }
 
 // ResolvedEntitiesOutput represents the Phase 4 output file
 type ResolvedEntitiesOutput struct {
-	SchemaVersion   string            `json:"schema_version"`
-	ResolutionRunID string            `json:"resolution_run_id"`
-	Entities        []ResolvedEntity  `json:"entities"`
-	Stats           ResolutionStats   `json:"resolution_stats"`
+	SchemaVersion   string           `json:"schema_version"`
+	ResolutionRunID string           `json:"resolution_run_id"`
+	Entities        []ResolvedEntity `json:"entities"`
+	Stats           ResolutionStats  `json:"resolution_stats"`
 }
 
 // Config holds Phase 4 configuration options

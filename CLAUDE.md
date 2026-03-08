@@ -2,6 +2,28 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Devbox Sandboxes
+
+This repo has two separate devbox environments with different toolchains:
+
+| Directory | Toolchain | Commands |
+|-----------|-----------|----------|
+| `.` (root) | Go | `devbox run go ...`, `just` recipes |
+| `ui/asterine-ide` | Node.js | `npm run ...`, `npx ...` |
+
+**Important:** Always run commands from the correct directory. Running `devbox run go` from `ui/asterine-ide` will fail (npm-only sandbox). Running `npm` from root will fail (Go-only sandbox).
+
+```bash
+# Go commands - run from project root
+cd /path/to/npc_service
+devbox run go test ./...
+
+# Node.js commands - run from ui directory
+cd /path/to/npc_service/ui/asterine-ide
+npm run dev
+npx svelte-check
+```
+
 ## Build & Test Commands
 
 All Go commands require devbox. Use `devbox run` prefix or `just` recipes.
@@ -100,3 +122,29 @@ Required field: `id`. The `knowledge` block controls access to lore entities.
 - Target 80% code coverage
 - Tests must pass `go vet`
 - Test files: `*_test.go` alongside source files
+
+## Versioning
+
+This project follows [Semantic Versioning](https://semver.org/). Component versions should be updated as part of feature/bugfix work:
+
+- **MAJOR**: Breaking changes to APIs or data formats
+- **MINOR**: New features, backwards-compatible
+- **PATCH**: Bug fixes, backwards-compatible
+
+### Version Locations
+
+| Component | Version Location | Notes |
+|-----------|------------------|-------|
+| asterine-router | `internal/version/version.go` → `RouterVersion` | Printed on startup |
+| lorectl | `internal/version/version.go` → `LorectlVersion` | Shown via `--version` |
+| asterine-ide | `ui/asterine-ide/package.json` → `version` | Displayed in header |
+
+**Important:** When updating `IDEVersion` in `internal/version/version.go`, also update `version` in `ui/asterine-ide/package.json` to keep them in sync.
+
+### When to Update Versions
+
+- **New feature**: Bump MINOR version (e.g., 0.1.0 → 0.2.0)
+- **Bug fix**: Bump PATCH version (e.g., 0.1.0 → 0.1.1)
+- **Breaking change**: Bump MAJOR version (e.g., 0.1.0 → 1.0.0)
+
+Update versions as part of the PR that introduces the change, not as a separate commit.
