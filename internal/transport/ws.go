@@ -17,6 +17,7 @@ import (
 	"npc_service/internal/npc"
 	"npc_service/internal/registry"
 	"npc_service/internal/router"
+	"npc_service/internal/tts"
 )
 
 // WSHandler handles WebSocket connections for NPC interactions
@@ -25,7 +26,7 @@ type WSHandler struct {
 	Reg      registry.Registry
 	Router   router.Router
 	Executor executor.Executor
-	// TTS      tts.Streamer // TODO Phase 8: Replace with tts.TTSAdapter
+	TTS      tts.TTSAdapter
 }
 
 type interactRequest struct {
@@ -135,7 +136,12 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Don't close connection - error might be recoverable
 		}
 
-		// 8. STREAM: Send completion frame for this turn
+		// 8. TTS: Synthesize audio and send as binary frame if requested
+		if req.StreamAudio && generationErr == nil && fullResponse != "" {
+			h.synthesizeAndSend(ctx, conn, persona, fullResponse)
+		}
+
+		// 9. STREAM: Send completion frame for this turn
 		if err := conn.WriteJSON(textFrame{Type: "interact.done"}); err != nil {
 			// Write error - connection is broken, exit
 			log.Printf("Failed to send interact.done: %v", err)
@@ -230,18 +236,7 @@ func (h *WSHandler) streamResponse(
 				return err
 			}
 
-			// 2. Stream audio chunks if requested (disabled until Phase 8 Step 12)
-			// if req.StreamAudio {
-			// 	// TODO Phase 8 Step 12: Reimplement with tts.TTSAdapter
-			// 	// _ = h.TTS.Stream(ctx, delta, func(audioChunk []byte) error {
-			// 	// 	if err := conn.WriteMessage(websocket.BinaryMessage, audioChunk); err != nil {
-			// 	// 		return err
-			// 	// 	}
-			// 	// 	return nil
-			// 	// })
-			// }
-
-			// 3. Accumulate full response
+			// 2. Accumulate full response
 			fullResponse += delta
 
 			// TODO: Check ctx.Done() here to stop streaming early on cancellation
@@ -250,6 +245,32 @@ func (h *WSHandler) streamResponse(
 	})
 
 	return fullResponse, err
+}
+
+// synthesizeAndSend generates TTS audio for the full response and sends it as a binary WebSocket frame.
+func (h *WSHandler) synthesizeAndSend(ctx context.Context, conn *websocket.Conn, persona registry.Persona, text string) {
+	if h.TTS == nil || persona.Voice == "" {
+		return
+	}
+
+	adapter := h.adapterForPersona(persona)
+	audioBytes, err := adapter.Synthesize(ctx, text)
+	if err != nil {
+		log.Printf("TTS synthesis failed for %s: %v (continuing without audio)", persona.ID, err)
+		return
+	}
+
+	if err := conn.WriteMessage(websocket.BinaryMessage, audioBytes); err != nil {
+		log.Printf("Failed to send audio frame: %v", err)
+	}
+}
+
+// adapterForPersona returns a TTS adapter configured for the given NPC's voice settings.
+func (h *WSHandler) adapterForPersona(persona registry.Persona) tts.TTSAdapter {
+	if fish, ok := h.TTS.(*tts.FishAdapter); ok {
+		return fish.WithVoice(persona.Voice, persona.VoiceSpeed, persona.VoicePitch)
+	}
+	return h.TTS
 }
 
 // sendError writes an error frame to the WebSocket connection.

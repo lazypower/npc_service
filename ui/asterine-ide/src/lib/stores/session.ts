@@ -15,6 +15,7 @@ export const sessionId = writable<string>(crypto.randomUUID());
 export const isStreaming = writable(false);
 export const streamingContent = writable('');
 export const connectionError = writable<string | null>(null);
+export const voiceEnabled = writable(false);
 
 // WebSocket connection
 let ws: WebSocket | null = null;
@@ -127,7 +128,8 @@ function sendWSMessage(npcId: string, sessId: string, message: string): void {
 		type: 'interact.request',
 		npc: npcId,
 		session_id: sessId,
-		message
+		message,
+		stream_audio: get(voiceEnabled)
 	};
 
 	ws.send(JSON.stringify(request));
@@ -168,16 +170,36 @@ function finishMessage(): void {
 		}
 		audioChunks = [];
 
-		messages.update((msgs) => [
-			...msgs,
-			{
-				role: 'npc',
-				content,
-				timestamp: Date.now(),
-				audioData
-			}
-		]);
+		const msg: Message = {
+			role: 'npc',
+			content,
+			timestamp: Date.now(),
+			audioData
+		};
+		messages.update((msgs) => [...msgs, msg]);
+
+		// Auto-play audio if voice is enabled
+		if (audioData && get(voiceEnabled)) {
+			autoPlayAudio(audioData);
+		}
 	}
 	isStreaming.set(false);
 	streamingContent.set('');
+}
+
+let sharedAudioContext: AudioContext | null = null;
+
+async function autoPlayAudio(audioData: ArrayBuffer): Promise<void> {
+	try {
+		if (!sharedAudioContext) {
+			sharedAudioContext = new AudioContext();
+		}
+		const buffer = await sharedAudioContext.decodeAudioData(audioData.slice(0));
+		const source = sharedAudioContext.createBufferSource();
+		source.buffer = buffer;
+		source.connect(sharedAudioContext.destination);
+		source.start();
+	} catch (err) {
+		console.error('Auto-play audio failed:', err);
+	}
 }

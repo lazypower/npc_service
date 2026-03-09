@@ -155,6 +155,7 @@ export interface WSInteractRequest {
 	npc: string;
 	session_id: string;
 	message: string;
+	stream_audio?: boolean;
 }
 
 export interface WSTextFrame {

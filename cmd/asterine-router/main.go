@@ -259,6 +259,7 @@ func main() {
 		Reg:      reg,
 		Router:   rtr,
 		Executor: exec,
+		TTS:      ttsAdapter,
 	}
 
 	// Setup HTTP fallback handler
