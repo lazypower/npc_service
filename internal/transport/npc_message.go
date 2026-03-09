@@ -2,7 +2,6 @@
 package transport
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -130,9 +129,10 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Audio: nil,
 	}
 
-	// Generate TTS audio if adapter is available
-	if h.TTS != nil {
-		audioBytes, err := h.generateAudio(ctx, fullResponse)
+	// Generate TTS audio if adapter is available and NPC has a voice
+	if h.TTS != nil && persona.Voice != "" {
+		adapter := h.adapterForPersona(persona)
+		audioBytes, err := adapter.Synthesize(ctx, fullResponse)
 		if err != nil {
 			log.Printf("TTS generation failed: %v (continuing without audio)", err)
 		} else {
@@ -145,7 +145,12 @@ func (h *NPCMessageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(resp)
 }
 
-// generateAudio creates WAV audio from text
-func (h *NPCMessageHandler) generateAudio(ctx context.Context, text string) ([]byte, error) {
-	return h.TTS.Synthesize(ctx, text)
+// adapterForPersona returns a TTS adapter configured for the given NPC's voice settings.
+// If the adapter supports per-voice cloning (Fish), it returns a clone with the NPC's
+// voice, speed, and pitch. Otherwise returns the base adapter.
+func (h *NPCMessageHandler) adapterForPersona(persona registry.Persona) tts.TTSAdapter {
+	if fish, ok := h.TTS.(*tts.FishAdapter); ok {
+		return fish.WithVoice(persona.Voice, persona.VoiceSpeed, persona.VoicePitch)
+	}
+	return h.TTS
 }

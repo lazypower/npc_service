@@ -58,8 +58,6 @@ func (h *VoiceAPIHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.deleteVoice(w, r, name)
 	case name != "" && action == "preview" && r.Method == http.MethodGet:
 		h.previewVoice(w, r, name)
-	case name != "" && action == "test" && r.Method == http.MethodPost:
-		h.testVoice(w, r, name)
 	default:
 		h.sendError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Method not allowed")
 	}
@@ -205,11 +203,6 @@ func (h *VoiceAPIHandler) previewVoice(w http.ResponseWriter, r *http.Request, n
 	w.Header().Set("Content-Disposition", "inline; filename=\""+name+".wav\"")
 	w.WriteHeader(http.StatusOK)
 	w.Write(v.AudioData)
-}
-
-// POST /api/v1/voices/{name}/test - synthesize test text (not implemented)
-func (h *VoiceAPIHandler) testVoice(w http.ResponseWriter, r *http.Request, name string) {
-	h.sendError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "Voice test synthesis is not yet implemented")
 }
 
 // buildUsedByMap scans all NPCs and maps voice name -> list of NPC IDs using it.

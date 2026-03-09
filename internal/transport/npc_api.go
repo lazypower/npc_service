@@ -38,6 +38,8 @@ type npcSummary struct {
 	ID                 string   `json:"id"`
 	Name               string   `json:"name,omitempty"`
 	Voice              string   `json:"voice,omitempty"`
+	VoiceSpeed         float64  `json:"voice_speed,omitempty"`
+	VoicePitch         int      `json:"voice_pitch,omitempty"`
 	Tags               []string `json:"tags,omitempty"`
 	HasKnowledgeConfig bool     `json:"has_knowledge_config"`
 }
@@ -46,6 +48,8 @@ type npcDetail struct {
 	ID          string         `json:"id"`
 	Name        string         `json:"name,omitempty"`
 	Voice       string         `json:"voice,omitempty"`
+	VoiceSpeed  float64        `json:"voice_speed,omitempty"`
+	VoicePitch  int            `json:"voice_pitch,omitempty"`
 	Tags        []string       `json:"tags,omitempty"`
 	Body        string         `json:"body"`
 	Frontmatter map[string]any `json:"frontmatter,omitempty"`
@@ -57,20 +61,24 @@ type npcListResponse struct {
 }
 
 type npcCreateRequest struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name,omitempty"`
-	Voice     string         `json:"voice,omitempty"`
-	Tags      []string       `json:"tags,omitempty"`
-	Body      string         `json:"body"`
-	Knowledge map[string]any `json:"knowledge,omitempty"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name,omitempty"`
+	Voice      string         `json:"voice,omitempty"`
+	VoiceSpeed float64        `json:"voice_speed,omitempty"`
+	VoicePitch int            `json:"voice_pitch,omitempty"`
+	Tags       []string       `json:"tags,omitempty"`
+	Body       string         `json:"body"`
+	Knowledge  map[string]any `json:"knowledge,omitempty"`
 }
 
 type npcUpdateRequest struct {
-	Name      string         `json:"name,omitempty"`
-	Voice     string         `json:"voice,omitempty"`
-	Tags      []string       `json:"tags,omitempty"`
-	Body      string         `json:"body,omitempty"`
-	Knowledge map[string]any `json:"knowledge,omitempty"`
+	Name       string         `json:"name,omitempty"`
+	Voice      string         `json:"voice,omitempty"`
+	VoiceSpeed *float64       `json:"voice_speed,omitempty"`
+	VoicePitch *int           `json:"voice_pitch,omitempty"`
+	Tags       []string       `json:"tags,omitempty"`
+	Body       string         `json:"body,omitempty"`
+	Knowledge  map[string]any `json:"knowledge,omitempty"`
 }
 
 // ServeHTTP routes requests to appropriate handlers
@@ -108,6 +116,8 @@ func (h *NPCAPIHandler) listNPCs(w http.ResponseWriter, r *http.Request) {
 			ID:                 p.ID,
 			Name:               p.Name,
 			Voice:              p.Voice,
+			VoiceSpeed:         p.VoiceSpeed,
+			VoicePitch:         p.VoicePitch,
 			Tags:               registry.GetTags(p),
 			HasKnowledgeConfig: hasKnowledge,
 		})
@@ -135,6 +145,8 @@ func (h *NPCAPIHandler) getNPC(w http.ResponseWriter, r *http.Request, npcID str
 			ID:          persona.ID,
 			Name:        persona.Name,
 			Voice:       persona.Voice,
+			VoiceSpeed:  persona.VoiceSpeed,
+			VoicePitch:  persona.VoicePitch,
 			Tags:        registry.GetTags(persona),
 			Body:        persona.Body,
 			Frontmatter: persona.Frontmatter,
@@ -170,6 +182,12 @@ func (h *NPCAPIHandler) createNPC(w http.ResponseWriter, r *http.Request) {
 	if req.Voice != "" {
 		frontmatter["voice"] = req.Voice
 	}
+	if req.VoiceSpeed != 0 && req.VoiceSpeed != 1.0 {
+		frontmatter["voice_speed"] = req.VoiceSpeed
+	}
+	if req.VoicePitch != 0 {
+		frontmatter["voice_pitch"] = req.VoicePitch
+	}
 	if len(req.Tags) > 0 {
 		frontmatter["tags"] = req.Tags
 	}
@@ -177,10 +195,17 @@ func (h *NPCAPIHandler) createNPC(w http.ResponseWriter, r *http.Request) {
 		frontmatter["knowledge"] = req.Knowledge
 	}
 
+	voiceSpeed := req.VoiceSpeed
+	if voiceSpeed == 0 {
+		voiceSpeed = 1.0
+	}
+
 	persona := registry.Persona{
 		ID:          req.ID,
 		Name:        req.Name,
 		Voice:       req.Voice,
+		VoiceSpeed:  voiceSpeed,
+		VoicePitch:  req.VoicePitch,
 		Frontmatter: frontmatter,
 		Body:        req.Body,
 	}
@@ -215,6 +240,8 @@ func (h *NPCAPIHandler) createNPC(w http.ResponseWriter, r *http.Request) {
 			ID:          persona.ID,
 			Name:        persona.Name,
 			Voice:       persona.Voice,
+			VoiceSpeed:  persona.VoiceSpeed,
+			VoicePitch:  persona.VoicePitch,
 			Tags:        req.Tags,
 			Body:        persona.Body,
 			Frontmatter: persona.Frontmatter,
@@ -246,6 +273,12 @@ func (h *NPCAPIHandler) updateNPC(w http.ResponseWriter, r *http.Request, npcID 
 	if req.Voice != "" {
 		frontmatter["voice"] = req.Voice
 	}
+	if req.VoiceSpeed != 0 && req.VoiceSpeed != 1.0 {
+		frontmatter["voice_speed"] = req.VoiceSpeed
+	}
+	if req.VoicePitch != 0 {
+		frontmatter["voice_pitch"] = req.VoicePitch
+	}
 	if len(req.Tags) > 0 {
 		frontmatter["tags"] = req.Tags
 	}
@@ -253,10 +286,17 @@ func (h *NPCAPIHandler) updateNPC(w http.ResponseWriter, r *http.Request, npcID 
 		frontmatter["knowledge"] = req.Knowledge
 	}
 
+	voiceSpeed := req.VoiceSpeed
+	if voiceSpeed == 0 {
+		voiceSpeed = 1.0
+	}
+
 	persona := registry.Persona{
 		ID:          npcID,
 		Name:        req.Name,
 		Voice:       req.Voice,
+		VoiceSpeed:  voiceSpeed,
+		VoicePitch:  req.VoicePitch,
 		Frontmatter: frontmatter,
 		Body:        req.Body,
 	}
@@ -287,6 +327,8 @@ func (h *NPCAPIHandler) updateNPC(w http.ResponseWriter, r *http.Request, npcID 
 			ID:          persona.ID,
 			Name:        persona.Name,
 			Voice:       persona.Voice,
+			VoiceSpeed:  persona.VoiceSpeed,
+			VoicePitch:  persona.VoicePitch,
 			Tags:        req.Tags,
 			Body:        persona.Body,
 			Frontmatter: persona.Frontmatter,
@@ -318,6 +360,22 @@ func (h *NPCAPIHandler) patchNPC(w http.ResponseWriter, r *http.Request, npcID s
 	if req.Voice != "" {
 		existing.Voice = req.Voice
 		existing.Frontmatter["voice"] = req.Voice
+	}
+	if req.VoiceSpeed != nil {
+		existing.VoiceSpeed = *req.VoiceSpeed
+		if *req.VoiceSpeed != 1.0 {
+			existing.Frontmatter["voice_speed"] = *req.VoiceSpeed
+		} else {
+			delete(existing.Frontmatter, "voice_speed")
+		}
+	}
+	if req.VoicePitch != nil {
+		existing.VoicePitch = *req.VoicePitch
+		if *req.VoicePitch != 0 {
+			existing.Frontmatter["voice_pitch"] = *req.VoicePitch
+		} else {
+			delete(existing.Frontmatter, "voice_pitch")
+		}
 	}
 	if len(req.Tags) > 0 {
 		existing.Frontmatter["tags"] = req.Tags
@@ -351,6 +409,8 @@ func (h *NPCAPIHandler) patchNPC(w http.ResponseWriter, r *http.Request, npcID s
 			ID:          existing.ID,
 			Name:        existing.Name,
 			Voice:       existing.Voice,
+			VoiceSpeed:  existing.VoiceSpeed,
+			VoicePitch:  existing.VoicePitch,
 			Tags:        registry.GetTags(existing),
 			Body:        existing.Body,
 			Frontmatter: existing.Frontmatter,

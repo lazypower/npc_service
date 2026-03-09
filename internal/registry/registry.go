@@ -17,6 +17,8 @@ type Persona struct {
 	ID          string
 	Name        string
 	Voice       string
+	VoiceSpeed  float64        // speech rate multiplier (0.5-2.0, default 1.0)
+	VoicePitch  int            // semitone pitch shift (-6 to +6, default 0)
 	Frontmatter map[string]any
 	Body        string // markdown body
 }
@@ -121,10 +123,32 @@ func (r *fileRegistry) loadPersonaFile(path string) (Persona, error) {
 	name, _ := frontmatter["name"].(string)
 	voice, _ := frontmatter["voice"].(string)
 
+	voiceSpeed := 1.0
+	if vs, ok := frontmatter["voice_speed"]; ok {
+		switch v := vs.(type) {
+		case float64:
+			voiceSpeed = v
+		case int:
+			voiceSpeed = float64(v)
+		}
+	}
+
+	voicePitch := 0
+	if vp, ok := frontmatter["voice_pitch"]; ok {
+		switch v := vp.(type) {
+		case int:
+			voicePitch = v
+		case float64:
+			voicePitch = int(v)
+		}
+	}
+
 	return Persona{
 		ID:          id,
 		Name:        name,
 		Voice:       voice,
+		VoiceSpeed:  voiceSpeed,
+		VoicePitch:  voicePitch,
 		Frontmatter: frontmatter,
 		Body:        body,
 	}, nil
@@ -244,9 +268,15 @@ func (r *fileRegistry) writePersonaFile(persona Persona) error {
 	if persona.Voice != "" {
 		frontmatter["voice"] = persona.Voice
 	}
+	if persona.VoiceSpeed != 0 && persona.VoiceSpeed != 1.0 {
+		frontmatter["voice_speed"] = persona.VoiceSpeed
+	}
+	if persona.VoicePitch != 0 {
+		frontmatter["voice_pitch"] = persona.VoicePitch
+	}
 	// Merge any additional frontmatter fields
 	for k, v := range persona.Frontmatter {
-		if k != "id" && k != "name" && k != "voice" {
+		if k != "id" && k != "name" && k != "voice" && k != "voice_speed" && k != "voice_pitch" {
 			frontmatter[k] = v
 		}
 	}

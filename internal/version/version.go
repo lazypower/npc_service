@@ -26,9 +26,9 @@ var (
 
 // Component versions - update these when releasing
 const (
-	RouterVersion  = "0.1.0"
+	RouterVersion  = "0.2.0" // 0.2.0: Fish Speech TTS, voice library, per-NPC voice settings
 	LorectlVersion = "0.5.1" // 0.5.1: Subject co-reference linking for graph assembly
-	IDEVersion     = "0.1.0"
+	IDEVersion     = "0.2.0" // 0.2.0: Voice library management, audio playback, NPC voice controls
 )
 
 // Info holds version information for a component
