@@ -10,10 +10,15 @@ llm:
 
 tts:
   enabled: true
-  engine: kokoro           # "kokoro" | "openai" | "piper" | "mock"
+  engine: fish             # "kokoro" | "openai" | "fish" | "piper" | "mock"
   output_format: wav       # "wav", "pcm", "mp3" (future-supported)
-  voice: fi_default        # engine-specific voice id
+  voice: default           # engine-specific voice id
   sample_rate: 24000       # WAV sample rate
+  fish:
+    backend_url: http://192.168.1.236:8080
+    voices_dir: data/voices
+    timeout_s: 30
+    default_speed: 1.0
   kokoro:
     base_url: http://localhost:8000
     timeout_s: 10

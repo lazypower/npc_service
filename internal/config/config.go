@@ -39,6 +39,13 @@ type TTSConfig struct {
 		Voice     string `mapstructure:"voice"`
 		APIKeyEnv string `mapstructure:"api_key_env"`
 	} `mapstructure:"openai"`
+
+	Fish struct {
+		BackendURL   string  `mapstructure:"backend_url"`
+		VoicesDir    string  `mapstructure:"voices_dir"`
+		TimeoutS     int     `mapstructure:"timeout_s"`
+		DefaultSpeed float64 `mapstructure:"default_speed"`
+	} `mapstructure:"fish"`
 }
 
 type ContextConfig struct {

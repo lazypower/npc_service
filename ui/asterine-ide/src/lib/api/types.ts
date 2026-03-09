@@ -118,6 +118,20 @@ export interface RelationsResponse {
 	total: number;
 }
 
+// Voice types
+
+export interface VoiceInfo {
+	name: string;
+	has_transcript: boolean;
+	file_size_bytes: number;
+	used_by: string[];
+}
+
+export interface VoiceListResponse {
+	voices: VoiceInfo[];
+	total: number;
+}
+
 // API response envelope
 export interface ApiResponse<T> {
 	data?: T;

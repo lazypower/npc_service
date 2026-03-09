@@ -27,6 +27,7 @@ import (
 	"npc_service/internal/router"
 	"npc_service/internal/transport"
 	"npc_service/internal/tts"
+	"npc_service/internal/tts/voices"
 	"npc_service/internal/vectorstore"
 	"npc_service/internal/version"
 	asterineide "npc_service/ui/asterine-ide"
@@ -226,16 +227,28 @@ func main() {
 	exec := executor.New(queue, policy, shaper, preClassifier, postQueue, knowledgeMiddleware, debugCfg)
 	log.Printf("Executor initialized (fallback policy: %s, debug.log_prompts: %v)", cfg.Executor.FallbackPolicy, cfg.Debug.LogPrompts)
 
-	// Initialize TTS adapter (Phase 8)
+	// Initialize TTS adapter (Phase 8) + voice library
 	var ttsAdapter tts.TTSAdapter
+	var voiceLibrary *voices.Library
 	if cfg.TTS.Enabled {
-		adapter, err := tts.NewAdapter(cfg.TTS)
-		if err != nil {
-			log.Fatalf("Failed to initialize TTS adapter: %v", err)
+		if strings.ToLower(cfg.TTS.Engine) == "fish" {
+			adapter, lib, err := tts.NewFishAdapterFromConfig(cfg.TTS)
+			if err != nil {
+				log.Fatalf("Failed to initialize Fish TTS: %v", err)
+			}
+			ttsAdapter = adapter
+			voiceLibrary = lib
+			log.Printf("TTS initialized (engine: fish, voices: %d, backend: %s)",
+				len(lib.List()), cfg.TTS.Fish.BackendURL)
+		} else {
+			adapter, err := tts.NewAdapter(cfg.TTS)
+			if err != nil {
+				log.Fatalf("Failed to initialize TTS adapter: %v", err)
+			}
+			ttsAdapter = adapter
+			log.Printf("TTS initialized (engine: %s, format: %s, sample_rate: %d)",
+				cfg.TTS.Engine, cfg.TTS.OutputFormat, cfg.TTS.SampleRate)
 		}
-		ttsAdapter = adapter
-		log.Printf("TTS initialized (engine: %s, format: %s, sample_rate: %d)",
-			cfg.TTS.Engine, cfg.TTS.OutputFormat, cfg.TTS.SampleRate)
 	} else {
 		log.Println("TTS disabled")
 	}
@@ -305,6 +318,17 @@ func main() {
 	mux.Handle("/api/v2/npcs", npcAPIHandler)
 	mux.Handle("/api/v2/npcs/", npcAPIHandler)
 	log.Println("NPC API endpoints registered: /api/v2/npcs")
+
+	// Voice library API (v1)
+	if voiceLibrary != nil {
+		voiceAPIHandler := &transport.VoiceAPIHandler{
+			Library: voiceLibrary,
+			Reg:     reg,
+		}
+		mux.Handle("/api/v1/voices", voiceAPIHandler)
+		mux.Handle("/api/v1/voices/", voiceAPIHandler)
+		log.Printf("Voice API endpoints registered: /api/v1/voices (%d voices loaded)", len(voiceLibrary.List()))
+	}
 
 	// Graph API (read-only knowledge graph)
 	if knowledgeStore != nil {

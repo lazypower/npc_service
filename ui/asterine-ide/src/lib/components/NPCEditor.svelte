@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { selectedNpc, selectedNpcLoading, selectedNpcError, saveNpc } from '$lib/stores/npcs';
 	import { startSession } from '$lib/stores/session';
 	import { setKnowledgeFilter, clearKnowledgeFilter } from '$lib/stores/knowledgeFilter';
-	import type { KnowledgeTier, Worldview, KnowledgeConfig } from '$lib/api/types';
+	import { listVoices } from '$lib/api/client';
+	import type { KnowledgeTier, Worldview, KnowledgeConfig, VoiceInfo } from '$lib/api/types';
 
 	// Tier options with descriptions
 	const TIER_OPTIONS: { value: KnowledgeTier; label: string; desc: string }[] = [
@@ -22,9 +24,13 @@
 		{ value: 'blind', label: 'Blind', desc: 'No graph facts unless entities explicitly listed' }
 	];
 
+	let availableVoices = $state<VoiceInfo[]>([]);
+
 	let editedBody = $state('');
 	let editedName = $state('');
 	let editedVoice = $state('');
+	let editedVoiceSpeed = $state(1.0);
+	let editedVoicePitch = $state(0);
 	let editedDefaultLevel = $state<KnowledgeTier>('public');
 	let editedWorldview = $state<Worldview>('modern');
 	let isDirty = $state(false);
@@ -32,6 +38,16 @@
 	let showKnowledgeInfo = $state(false);
 	let tooltipPosition = $state({ top: 0, left: 0 });
 	let helpButtonRef: HTMLButtonElement | null = $state(null);
+
+	onMount(() => {
+		listVoices()
+			.then((resp) => {
+				availableVoices = resp.voices;
+			})
+			.catch((err) => {
+				console.error('Failed to load voices:', err);
+			});
+	});
 
 	// Track the NPC we're editing to detect changes
 	let currentNpcId = $state<string | null>(null);
@@ -55,6 +71,8 @@
 	let originalBody = '';
 	let originalName = '';
 	let originalVoice = '';
+	let originalVoiceSpeed = 1.0;
+	let originalVoicePitch = 0;
 	let originalDefaultLevel: KnowledgeTier = 'public';
 	let originalWorldview: Worldview = 'modern';
 
@@ -69,10 +87,13 @@
 			// New NPC selected - reset editor state
 			currentNpcId = $selectedNpc.id;
 			const knowledge = getKnowledgeConfig($selectedNpc.frontmatter);
+			const fm = $selectedNpc.frontmatter || {};
 
 			editedBody = $selectedNpc.body;
 			editedName = $selectedNpc.name;
 			editedVoice = $selectedNpc.voice;
+			editedVoiceSpeed = typeof fm.voice_speed === 'number' ? fm.voice_speed : 1.0;
+			editedVoicePitch = typeof fm.voice_pitch === 'number' ? fm.voice_pitch : 0;
 			editedDefaultLevel = knowledge.default_level || 'public';
 			editedWorldview = knowledge.worldview || 'modern';
 
@@ -80,6 +101,8 @@
 			originalBody = $selectedNpc.body;
 			originalName = $selectedNpc.name;
 			originalVoice = $selectedNpc.voice;
+			originalVoiceSpeed = editedVoiceSpeed;
+			originalVoicePitch = editedVoicePitch;
 			originalDefaultLevel = knowledge.default_level || 'public';
 			originalWorldview = knowledge.worldview || 'modern';
 
@@ -94,6 +117,8 @@
 				editedBody !== originalBody ||
 				editedName !== originalName ||
 				editedVoice !== originalVoice ||
+				editedVoiceSpeed !== originalVoiceSpeed ||
+				editedVoicePitch !== originalVoicePitch ||
 				editedDefaultLevel !== originalDefaultLevel ||
 				editedWorldview !== originalWorldview;
 		}
@@ -133,6 +158,8 @@
 			originalBody = editedBody;
 			originalName = editedName;
 			originalVoice = editedVoice;
+			originalVoiceSpeed = editedVoiceSpeed;
+			originalVoicePitch = editedVoicePitch;
 			originalDefaultLevel = editedDefaultLevel;
 			originalWorldview = editedWorldview;
 
@@ -147,6 +174,8 @@
 		editedBody = originalBody;
 		editedName = originalName;
 		editedVoice = originalVoice;
+		editedVoiceSpeed = originalVoiceSpeed;
+		editedVoicePitch = originalVoicePitch;
 		editedDefaultLevel = originalDefaultLevel;
 		editedWorldview = originalWorldview;
 		isDirty = false;
@@ -190,13 +219,40 @@
 			</div>
 			<div class="mt-3 flex flex-wrap gap-4">
 				<div>
-					<label for="voice-input" class="text-xs text-gray-400">Voice</label>
-					<input
-						id="voice-input"
-						type="text"
+					<label for="voice-select" class="text-xs text-gray-400">Voice</label>
+					<select
+						id="voice-select"
 						bind:value={editedVoice}
-						placeholder="Voice preset"
-						class="mt-1 block w-32 rounded bg-gray-700 px-2 py-1 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+						class="mt-1 block w-40 rounded bg-gray-700 px-2 py-1.5 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+					>
+						<option value="">None - TTS disabled</option>
+						{#each availableVoices as voice}
+							<option value={voice.name}>{voice.name}</option>
+						{/each}
+					</select>
+				</div>
+				<div>
+					<label for="voice-speed" class="text-xs text-gray-400">Speed: {editedVoiceSpeed.toFixed(1)}x</label>
+					<input
+						id="voice-speed"
+						type="range"
+						min="0.5"
+						max="2.0"
+						step="0.1"
+						bind:value={editedVoiceSpeed}
+						class="mt-1 block w-28 accent-indigo-500"
+					/>
+				</div>
+				<div>
+					<label for="voice-pitch" class="text-xs text-gray-400">Pitch: {editedVoicePitch} st</label>
+					<input
+						id="voice-pitch"
+						type="range"
+						min="-6"
+						max="6"
+						step="1"
+						bind:value={editedVoicePitch}
+						class="mt-1 block w-28 accent-indigo-500"
 					/>
 				</div>
 				{#if $selectedNpc.tags?.length > 0}

@@ -5,6 +5,7 @@ export interface Message {
 	role: 'user' | 'npc';
 	content: string;
 	timestamp: number;
+	audioData?: ArrayBuffer;
 }
 
 // Chat state
@@ -17,6 +18,9 @@ export const connectionError = writable<string | null>(null);
 
 // WebSocket connection
 let ws: WebSocket | null = null;
+
+// Audio accumulation during streaming
+let audioChunks: ArrayBuffer[] = [];
 
 // Derived: has active session
 export const hasSession = derived(
@@ -79,8 +83,10 @@ function connectWebSocket(npcId: string, sessId: string, message: string): void 
 	const wsUrl = `${protocol}//${host}/ws/v1`;
 
 	ws = new WebSocket(wsUrl);
+	ws.binaryType = 'arraybuffer';
 	isStreaming.set(true);
 	streamingContent.set('');
+	audioChunks = [];
 
 	ws.onopen = () => {
 		connectionError.set(null);
@@ -88,6 +94,11 @@ function connectWebSocket(npcId: string, sessId: string, message: string): void 
 	};
 
 	ws.onmessage = (event) => {
+		// Binary messages are audio frames
+		if (event.data instanceof ArrayBuffer) {
+			audioChunks.push(event.data);
+			return;
+		}
 		try {
 			const frame: WSFrame = JSON.parse(event.data);
 			handleFrame(frame);
@@ -122,6 +133,7 @@ function sendWSMessage(npcId: string, sessId: string, message: string): void {
 	ws.send(JSON.stringify(request));
 	isStreaming.set(true);
 	streamingContent.set('');
+	audioChunks = [];
 }
 
 function handleFrame(frame: WSFrame): void {
@@ -142,12 +154,27 @@ function handleFrame(frame: WSFrame): void {
 function finishMessage(): void {
 	const content = get(streamingContent);
 	if (content) {
+		// Combine audio chunks into a single ArrayBuffer if present
+		let audioData: ArrayBuffer | undefined;
+		if (audioChunks.length > 0) {
+			const totalLength = audioChunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+			const combined = new Uint8Array(totalLength);
+			let offset = 0;
+			for (const chunk of audioChunks) {
+				combined.set(new Uint8Array(chunk), offset);
+				offset += chunk.byteLength;
+			}
+			audioData = combined.buffer;
+		}
+		audioChunks = [];
+
 		messages.update((msgs) => [
 			...msgs,
 			{
 				role: 'npc',
 				content,
-				timestamp: Date.now()
+				timestamp: Date.now(),
+				audioData
 			}
 		]);
 	}

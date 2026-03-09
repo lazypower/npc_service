@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import {
 		messages,
 		currentNpcId,
@@ -12,6 +13,40 @@
 
 	let inputValue = '';
 	let messagesContainer: HTMLDivElement;
+	let audioContext: AudioContext | null = null;
+	let playingIndex: number | null = null;
+
+	onMount(() => {
+		return () => {
+			if (audioContext) {
+				audioContext.close();
+			}
+		};
+	});
+
+	async function playAudio(audioData: ArrayBuffer, index: number) {
+		if (playingIndex === index) {
+			// Already playing this one - stop would require tracking source, just ignore
+			return;
+		}
+		try {
+			if (!audioContext) {
+				audioContext = new AudioContext();
+			}
+			playingIndex = index;
+			const buffer = await audioContext.decodeAudioData(audioData.slice(0));
+			const source = audioContext.createBufferSource();
+			source.buffer = buffer;
+			source.connect(audioContext.destination);
+			source.onended = () => {
+				playingIndex = null;
+			};
+			source.start();
+		} catch (err) {
+			console.error('Failed to play audio:', err);
+			playingIndex = null;
+		}
+	}
 
 	// Auto-scroll to bottom when new messages arrive
 	$: if ($messages.length || $streamingContent) {
@@ -74,7 +109,7 @@
 			</div>
 		{:else}
 			<div class="space-y-4">
-				{#each $messages as message}
+				{#each $messages as message, i}
 					<div
 						class="flex {message.role === 'user' ? 'justify-end' : 'justify-start'}"
 					>
@@ -84,7 +119,18 @@
 								: 'bg-gray-700 text-gray-100'}"
 						>
 							<div class="whitespace-pre-wrap">{message.content}</div>
-							<div class="mt-1 text-right text-xs opacity-50">
+							<div class="mt-1 flex items-center justify-end gap-2 text-xs opacity-50">
+								{#if message.role === 'npc' && message.audioData}
+									<button
+										onclick={() => playAudio(message.audioData!, i)}
+										class="inline-flex items-center gap-0.5 rounded px-1 py-0.5 hover:opacity-100 {playingIndex === i ? 'text-indigo-400 opacity-100' : 'opacity-60'}"
+										title="Play audio"
+									>
+										<svg class="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
+											<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z" />
+										</svg>
+									</button>
+								{/if}
 								{new Date(message.timestamp).toLocaleTimeString()}
 							</div>
 						</div>
