@@ -45,7 +45,9 @@ All frontmatter keys must be valid YAML.
 |---------------------------|--------------------------|----------|---------|--------------------------------------------------|
 | id                        | string                   | **YES**  | —       | Must match filename; globally unique             |
 | name                      | string                   | No       | id      | Display name                                     |
-| voice                     | string                   | No       | ""      | TTS or persona voice identifier                  |
+| voice                     | string                   | No       | ""      | Voice library reference (e.g., `gruff_male`)     |
+| voice_speed               | float                    | No       | 1.0     | Speech rate multiplier (0.5-2.0)                 |
+| voice_pitch               | int                      | No       | 0       | Semitone pitch shift (-6 to +6)                  |
 | tags                      | list[string]             | No       | []      | Classification tags for UI / filtering           |
 | knowledge                 | object                   | No       | {}      | Structured knowledge profile                     |
 | knowledge.default_level   | KnowledgeTier            | No       | public  | Governs fallback visibility                      |
@@ -175,18 +177,20 @@ The persona body + knowledge graph together form the NPC's complete prompt.
 ---
 id: arkan
 name: Arkan the Innkeeper
-voice: male_1
+voice: gruff_male
 ---
 You are Arkan the innkeeper.
 ```
 
-### 6.2 Full Example (with knowledge)
+### 6.2 Full Example (with knowledge and voice)
 
 ```yaml
 ---
 id: lorekeeper
 name: The Lorekeeper
-voice: female_1
+voice: gentle_female
+voice_speed: 0.9
+voice_pitch: 2
 tags: ["ancient", "knowledge"]
 knowledge:
   default_level: insider
@@ -259,6 +263,9 @@ All v1.0 files remain valid. The following changes are backwards-compatible:
 | `omniscient`          | `modern`              | Legacy alias auto-mapped           |
 | —                     | `secret` tier         | New tier; existing files unaffected |
 | `rumors`              | `private`             | Legacy alias auto-mapped           |
+| —                     | `voice_speed`         | New field; defaults to 1.0         |
+| —                     | `voice_pitch`         | New field; defaults to 0           |
+| `voice` (opaque)      | `voice` (library ref) | Now references `data/voices/{name}.wav`; existing opaque values still accepted |
 
 No migration required for existing NPCs.
 

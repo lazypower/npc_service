@@ -63,13 +63,16 @@ A real-time NPC interaction service for tabletop RPGs. Handles WebSocket streami
 5. `contextshaper/` compacts long conversations into summaries
 6. `knowledge/` middleware injects relevant lore facts into prompts
 7. `executor/` orchestrates LLM generation with streaming callbacks
-8. `tts/` synthesizes audio (optional)
+8. `tts/` synthesizes audio via Fish Speech (prosody → chunking → voice cloning)
 
 **Key packages:**
 - `internal/registry` - NPC persona CRUD with atomic file writes and FSWatch
 - `internal/knowledge` - Entity store, fact selection, NPC access filtering
 - `internal/contextstore` - In-memory session store with sweeper
 - `internal/executor` - LLM execution with fallback support
+- `internal/tts` - TTS adapter layer (Fish Speech, Kokoro, mock)
+- `internal/tts/prosody` - Deterministic prosody annotation (sanitize, pacing, breath groups)
+- `internal/tts/voices` - Voice library for shared WAV reference samples
 
 **Registry types:**
 - `Registry` - Read-only interface (Get, List)
@@ -101,19 +104,37 @@ NPCs are stored in `data/npcs/{id}.md`:
 ---
 id: arkan
 name: Arkan the Innkeeper
-voice: male_1
-knowledge:           # optional
+voice: gruff_male              # references data/voices/gruff_male.wav
+voice_speed: 0.9               # optional: speech rate (0.5-2.0, default 1.0)
+voice_pitch: -2                # optional: semitone shift (-6 to +6, default 0)
+knowledge:                     # optional
   default_level: public
 ---
 
 Persona instructions in markdown...
 ```
 
-Required field: `id`. The `knowledge` block controls access to lore entities.
+Required field: `id`. The `voice` field references a WAV sample in `data/voices/`. The `knowledge` block controls access to lore entities.
+
+## Voice Library
+
+Shared voice reference samples live in `data/voices/`:
+
+```
+data/voices/
+├── gruff_male.wav       # 5-15s reference audio (24kHz+ WAV)
+├── gruff_male.txt       # optional transcript of the reference audio
+├── gentle_female.wav
+└── gentle_female.txt
+```
+
+Multiple NPCs can share the same voice with different `voice_speed` and `voice_pitch` modifiers. Voices are managed via the IDE voice panel or the `/api/v1/voices` REST API.
 
 ## Configuration
 
 - `router.yaml` - Server, LLM, TTS, context, and knowledge settings
+  - TTS engine: `fish` (Fish Speech), `kokoro`, `openai`, `mock`
+  - Fish config: `backend_url`, `voices_dir`, `timeout_s`, `default_speed`
 - `lorectl.yaml` - LoreCtl extraction settings
 
 ## Testing Conventions
